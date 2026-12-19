@@ -145,7 +145,7 @@ compose.desktop {
             modules("java.instrument", "java.net.http", "java.sql", "jdk.unsupported")
 
             linux {
-                maintainer = "ShareItUp <dev@duda.uz>"
+                debMaintainer = "dev@duda.uz"
                 shortcut = true
                 menuGroup = "Office"
             }
