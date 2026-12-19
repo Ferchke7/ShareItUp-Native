@@ -25,13 +25,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Create
-import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
@@ -451,7 +450,7 @@ private fun DesktopSidebar(
                 SidebarNavRow(Icons.Default.CheckCircle, s.navToday, controller.currentSection == NavSection.TODAY) {
                     controller.currentSection = NavSection.TODAY
                 }
-                SidebarNavRow(Icons.Default.List, s.navPlan, controller.currentSection == NavSection.PLAN) {
+                SidebarNavRow(Icons.AutoMirrored.Filled.List, s.navPlan, controller.currentSection == NavSection.PLAN) {
                     controller.currentSection = NavSection.PLAN
                 }
                 SidebarNavRow(Icons.Default.Create, s.navNotes, controller.currentSection == NavSection.NOTES) {
@@ -682,7 +681,7 @@ private fun MobileBottomNav(controller: WorkspaceController) {
     ) {
         val items = listOf(
             Triple(NavSection.TODAY, Icons.Default.CheckCircle, s.navToday),
-            Triple(NavSection.PLAN, Icons.Default.List, s.navPlan),
+            Triple(NavSection.PLAN, Icons.AutoMirrored.Filled.List, s.navPlan),
             Triple(NavSection.NOTES, Icons.Default.Create, s.navNotes),
             Triple(NavSection.CAPACITY, Icons.Default.Settings, s.navCapacity),
         )
