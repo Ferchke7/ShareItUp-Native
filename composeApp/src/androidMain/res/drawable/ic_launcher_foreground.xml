@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Minimalist Obsidian + Amethyst stacked layers glyph -->
+    <path
+        android:fillColor="#7C3AED"
+        android:pathData="M54,28 L80,41 L54,54 L28,41 Z" />
+    <path
+        android:fillColor="#A78BFA"
+        android:pathData="M28,51 L54,64 L80,51 L80,57 L54,70 L28,57 Z" />
+    <path
+        android:fillColor="#DDD6FE"
+        android:pathData="M28,64 L54,77 L80,64 L80,70 L54,83 L28,70 Z" />
+</vector>

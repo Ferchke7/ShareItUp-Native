@@ -1,0 +1,243 @@
+name: Build & Release ShareItUp Native (Desktop & Mobile)
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      release_version:
+        description: 'Release version tag (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-android:
+    name: "📱 Android APK & Unit Tests"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Run Shared APS Unit Tests
+        run: ./gradlew :composeApp:desktopTest --no-daemon
+
+      - name: Build Android APK
+        run: ./gradlew :composeApp:assembleDebug --no-daemon
+
+      - name: Collect Android APK
+        run: |
+          mkdir -p dist-android
+          VERSION="${{ github.event.inputs.release_version }}"
+          if [ -z "$VERSION" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              VERSION="${{ github.ref_name }}"
+            else
+              VERSION="v1.0.0"
+            fi
+          fi
+          APK_FILE=$(find composeApp/build/outputs/apk/debug -name "*.apk" | head -n 1)
+          cp "$APK_FILE" "dist-android/ShareItUp-${VERSION}-android.apk"
+
+      - name: Upload Android Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShareItUp-Android
+          path: dist-android/*
+          retention-days: 30
+
+  build-desktop-linux:
+    name: "🐧 Desktop Linux (.deb & .jar)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux packaging tools
+        run: sudo apt-get update && sudo apt-get install -y binutils fakeroot
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Build Linux .deb and Universal UberJAR
+        run: ./gradlew :composeApp:packageUberJarForCurrentOS :composeApp:packageDeb --no-daemon
+
+      - name: Collect Linux Artifacts
+        run: |
+          mkdir -p dist-linux
+          VERSION="${{ github.event.inputs.release_version }}"
+          if [ -z "$VERSION" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              VERSION="${{ github.ref_name }}"
+            else
+              VERSION="v1.0.0"
+            fi
+          fi
+          DEB_FILE=$(find composeApp/build/compose/binaries/main/deb -name "*.deb" | head -n 1)
+          JAR_FILE=$(find composeApp/build/compose/jars -name "*.jar" | head -n 1)
+          cp "$DEB_FILE" "dist-linux/ShareItUp-${VERSION}-linux-amd64.deb"
+          cp "$JAR_FILE" "dist-linux/ShareItUp-${VERSION}-desktop-universal.jar"
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShareItUp-Desktop-Linux
+          path: dist-linux/*
+          retention-days: 30
+
+  build-macos-ios:
+    name: "🍏 macOS (.dmg) & iOS Native Framework"
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Compile iOS Frameworks (Arm64 Device & Simulator)
+        run: ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 :composeApp:linkReleaseFrameworkIosArm64 --no-daemon
+
+      - name: Build macOS Desktop (.dmg)
+        run: ./gradlew :composeApp:packageDmg --no-daemon
+
+      - name: Collect macOS & iOS Artifacts
+        run: |
+          mkdir -p dist-apple
+          VERSION="${{ github.event.inputs.release_version }}"
+          if [ -z "$VERSION" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              VERSION="${{ github.ref_name }}"
+            else
+              VERSION="v1.0.0"
+            fi
+          fi
+          DMG_FILE=$(find composeApp/build/compose/binaries/main/dmg -name "*.dmg" | head -n 1)
+          cp "$DMG_FILE" "dist-apple/ShareItUp-${VERSION}-macos.dmg"
+          zip -r -q "dist-apple/ShareItUp-${VERSION}-ios-arm64-framework.zip" \
+            composeApp/build/bin/iosArm64/releaseFramework/ComposeApp.framework \
+            iosApp
+
+      - name: Upload Apple Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShareItUp-Apple-macOS-iOS
+          path: dist-apple/*
+          retention-days: 30
+
+  build-desktop-windows:
+    name: "🪟 Desktop Windows (.msi)"
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'gradle'
+
+      - name: Ensure WiX Toolset v3 is available for MSI packaging
+        shell: pwsh
+        run: |
+          if (-not (Get-Command candle.exe -ErrorAction SilentlyContinue)) {
+            choco install wixtoolset --version=3.14.1 -y --no-progress
+            $wixBin = "C:\Program Files (x86)\WiX Toolset v3.14\bin"
+            if (Test-Path $wixBin) {
+              echo "$wixBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            }
+          }
+
+      - name: Build Windows MSI Installer
+        run: .\gradlew.bat :composeApp:packageMsi --no-daemon
+
+      - name: Collect Windows MSI
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          $version = "${{ github.event.inputs.release_version }}"
+          if ([string]::IsNullOrEmpty($version)) {
+            if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
+              $version = "${{ github.ref_name }}"
+            } else {
+              $version = "v1.0.0"
+            }
+          }
+          $msi = Get-ChildItem -Path composeApp/build/compose/binaries/main/msi -Filter *.msi -Recurse | Select-Object -First 1
+          Copy-Item $msi.FullName "dist-windows/ShareItUp-$version-windows-x64.msi"
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ShareItUp-Desktop-Windows
+          path: dist-windows/*
+          retention-days: 30
+
+  publish-release:
+    name: "🚀 Publish Multiplatform GitHub Release"
+    runs-on: ubuntu-latest
+    needs: [ build-android, build-desktop-linux, build-macos-ios, build-desktop-windows ]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-bundle
+          merge-multiple: true
+
+      - name: Determine version tag
+        run: |
+          VERSION="${{ github.event.inputs.release_version }}"
+          if [ -z "$VERSION" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              VERSION="${{ github.ref_name }}"
+            else
+              VERSION="v1.0.0"
+            fi
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          ls -lh release-bundle/
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.VERSION }}
+          name: "ShareItUp Native ${{ env.VERSION }} — Desktop & Mobile"
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: release-bundle/*

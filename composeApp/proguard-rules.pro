@@ -1,0 +1,4 @@
+-keepattributes *Annotation*
+-keepattributes SourceFile,LineNumberTable
+-keep class uz.duda.shareitup.** { *; }
+-dontwarn sun.misc.Unsafe
