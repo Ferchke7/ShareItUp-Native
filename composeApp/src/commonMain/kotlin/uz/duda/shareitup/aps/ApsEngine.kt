@@ -53,9 +53,12 @@ object ApsEngine {
             """^(?:#+\s*|part\s+[ivx0-9]+[:.\-·\s]*|section\s+[0-9]+[:.\-·\s]*|раздел\s+[0-9]+[:.\-·\s]*|파트\s*[0-9]+[:.\-·\s]*|제\s*[0-9]+\s*부[:.\-·\s]*)(.+)$""",
             RegexOption.IGNORE_CASE,
         )
-        val explicitHoursRegex = Regex("""(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours|ч|час|시간)\b""", RegexOption.IGNORE_CASE)
+        val explicitHoursRegex = Regex(
+            """(\d+(?:\.\d+)?)\s*(?:h|hr|hrs|hours|ч|час|시간)(?=$|[\s,.)\]\-·:;])""",
+            RegexOption.IGNORE_CASE,
+        )
         val explicitUnitsRegex = Regex(
-            """(\d+(?:\.\d+)?)\s*(?:p|pp|pages?|стр|쪽|페이지|prob|problems?|задач|문제|lec|lectures?|лекц|강)\b""",
+            """(\d+(?:\.\d+)?)\s*(?:p|pp|pages?|стр|쪽|페이지|prob|problems?|задач|문제|lec|lectures?|лекц|강)(?=$|[\s,.)\]\-·:;])""",
             RegexOption.IGNORE_CASE,
         )
         val trailingNumberRegex = Regex("""(?:[-–—·:|]\s*|\()(\d+(?:\.\d+)?)\)?\s*$""")

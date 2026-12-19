@@ -127,8 +127,8 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x ./gradlew
 
-      - name: Compile iOS Frameworks (Arm64 Device & Simulator)
-        run: ./gradlew :composeApp:linkDebugFrameworkIosSimulatorArm64 :composeApp:linkReleaseFrameworkIosArm64 --no-daemon
+      - name: Compile iOS Native Framework (Arm64)
+        run: ./gradlew :composeApp:linkDebugFrameworkIosArm64 --no-daemon
 
       - name: Build macOS Desktop (.dmg)
         run: ./gradlew :composeApp:packageDmg --no-daemon
@@ -147,7 +147,7 @@ jobs:
           DMG_FILE=$(find composeApp/build/compose/binaries/main/dmg -name "*.dmg" | head -n 1)
           cp "$DMG_FILE" "dist-apple/ShareItUp-${VERSION}-macos.dmg"
           zip -r -q "dist-apple/ShareItUp-${VERSION}-ios-arm64-framework.zip" \
-            composeApp/build/bin/iosArm64/releaseFramework/ComposeApp.framework \
+            composeApp/build/bin/iosArm64/debugFramework/ComposeApp.framework \
             iosApp
 
       - name: Upload Apple Artifacts
