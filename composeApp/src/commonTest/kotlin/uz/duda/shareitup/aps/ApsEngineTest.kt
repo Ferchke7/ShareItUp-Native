@@ -39,6 +39,24 @@ class ApsEngineTest {
 
         assertEquals(60.0, chapters[3].unitSize)
         assertEquals(4.0, chapters[3].normHours)
+
+        // Page-range & dotted-abbreviation edge cases across RU / EN / KO
+        val rangedRaw = """
+            Глава 2. Модели данных — стр. 39–68
+            Chapter 7: Transactions (p. 101-140)
+            2장. 데이터 모델 — 39–68쪽
+            1. Chapter 1 — 30 p.
+        """.trimIndent()
+        val ranged = ApsEngine.parseSyllabusLines(rangedRaw, planningUnit = "pages", unitsPerHourOverride = 15.0, localeCode = "ru")
+        assertEquals(4, ranged.size)
+        assertEquals("Глава 2. Модели данных", ranged[0].title)
+        assertEquals(30.0, ranged[0].unitSize)
+        assertEquals("Chapter 7: Transactions", ranged[1].title)
+        assertEquals(40.0, ranged[1].unitSize)
+        assertEquals("2장. 데이터 모델", ranged[2].title)
+        assertEquals(30.0, ranged[2].unitSize)
+        assertEquals("1. Chapter 1", ranged[3].title)
+        assertEquals(30.0, ranged[3].unitSize)
     }
 
     @Test
@@ -110,5 +128,49 @@ class ApsEngineTest {
         val templates = ApsEngine.builtinTemplates()
         assertTrue(templates.size >= 6)
         assertTrue(templates.all { it.chapters.isNotEmpty() && it.totalUnits > 0.0 && it.totalHours > 0.0 })
+        val koDdia = ApsEngine.localizeTemplate(templates.first { it.id == "book-ddia" }, "ko")
+        assertTrue(koDdia.title.contains("데이터 중심"))
+        assertTrue(koDdia.chapters.first().title.contains("1장."))
+    }
+
+    @Test
+    fun computeScheduleDisjointSlicesSameDayChainAndDeferRelief() {
+        val monday = LocalDate(2026, 12, 21)
+        val cal105 = CalendarSettings(
+            weeklyHours = mapOf("mon" to 1.05, "tue" to 1.05, "wed" to 0.90, "thu" to 2.5, "fri" to 2.0, "sat" to 0.0, "sun" to 0.0),
+            wipLimit = 2,
+            safetyBufferPct = 0,
+            paceFactor = 1.0,
+        )
+        val track30 = Track(id = "disjoint", title = "30p", planningUnit = "pages", dueDate = "2026-12-23")
+        val item30 = listOf(TrackItem(id = "c1", trackId = "disjoint", title = "Ch 1", unitSize = 30.0, normHours = 3.0, priority = 1))
+        val res30 = ApsEngine.computeSchedule(track30, item30, cal105, todayOverride = monday)
+        val slices = res30.items.first().daySlices
+        assertEquals(3, slices.size)
+        assertEquals(1.0, slices[0].fromUnit)
+        assertEquals(11.0, slices[0].toUnit)
+        assertEquals(12.0, slices[1].fromUnit)
+        assertEquals(21.0, slices[1].toUnit)
+        assertEquals(22.0, slices[2].fromUnit)
+        assertEquals(30.0, slices[2].toUnit)
+
+        // Same-day sequential chain on 2.5h Thursday + deferring optional chapter past due date
+        val thursday = LocalDate(2026, 12, 24)
+        val chainTrack = Track(id = "chain", title = "Chain", planningUnit = "pages", dueDate = "2026-12-24")
+        val chainItems = listOf(
+            TrackItem(id = "s1", trackId = "chain", title = "Step 1", unitSize = 15.0, normHours = 1.0, priority = 1),
+            TrackItem(id = "s2", trackId = "chain", title = "Step 2", unitSize = 20.0, normHours = 1.0, priority = 1, dependsOn = listOf("s1")),
+            TrackItem(id = "s3", trackId = "chain", title = "Optional", unitSize = 30.0, normHours = 2.0, priority = 3, dependsOn = listOf("s2")),
+        )
+        val overRes = ApsEngine.computeSchedule(chainTrack, chainItems, cal105, todayOverride = thursday)
+        assertTrue(overRes.isOverloaded)
+        assertTrue(overRes.todaysFocus.size >= 2)
+        assertEquals("s1", overRes.todaysFocus[0].itemId)
+        assertEquals("s2", overRes.todaysFocus[1].itemId)
+
+        val deferredItems = chainItems.map { if (it.id == "s3") it.copy(plannedStart = "2026-12-25") else it }
+        val relieved = ApsEngine.computeSchedule(chainTrack, deferredItems, cal105, todayOverride = thursday)
+        assertFalse(relieved.isOverloaded)
+        assertEquals(0.0, relieved.deficitHours)
     }
 }

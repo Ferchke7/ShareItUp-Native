@@ -9,6 +9,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
 import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.plus
 import kotlinx.datetime.todayIn
@@ -203,7 +204,7 @@ class WorkspaceController(private val scope: CoroutineScope) {
         } else {
             // Seed a clean, minimalist starter book plan so APS works out of the box
             val today = Clock.System.todayIn(TimeZone.currentSystemDefault())
-            val ddia = ApsEngine.builtinTemplates().first()
+            val ddia = ApsEngine.localizeTemplate(ApsEngine.builtinTemplates().first(), locale.code)
             val starterId = "local-ddia"
             val starterItems = chaptersToLocalItems(starterId, ddia.chapters)
             val starterTrack = Track(
@@ -590,15 +591,38 @@ class WorkspaceController(private val scope: CoroutineScope) {
             }
 
             "defer_flexible" -> {
+                val dueStr = (tr.dueDate.ifBlank { currentSchedule?.dueDate.orEmpty() }).take(10)
+                val deferDate = runCatching {
+                    if (dueStr.isNotBlank()) LocalDate.parse(dueStr).plus(1, DateTimeUnit.DAY).toString() else null
+                }.getOrNull() ?: Clock.System.todayIn(TimeZone.currentSystemDefault()).plus(15, DateTimeUnit.DAY).toString()
+
+                val items = if (isLocalMode) localItemsMap[tr.id].orEmpty() else currentItems
+                val uncompleted = items.filter {
+                    it.myPercent < 100 && (dueStr.isBlank() || it.plannedStart.isBlank() || it.plannedStart.take(10) <= dueStr)
+                }
+                val uncompletedIds = uncompleted.map { it.id }.toSet()
+                val prereqIds = uncompleted.flatMap { it.dependsOn }.filter { it in uncompletedIds }.toSet()
+                val leafPool = uncompleted.filter { it.id !in prereqIds }.ifEmpty { uncompleted }
+                val idxMap = items.mapIndexed { idx, x -> x.id to idx }.toMap()
+                val flexTarget = leafPool.sortedWith(
+                    compareByDescending<TrackItem> { it.priority }
+                        .thenByDescending { idxMap[it.id] ?: 0 }
+                ).firstOrNull() ?: return
+
                 if (isLocalMode) {
-                    val items = localItemsMap[tr.id].orEmpty()
-                    val tail = items.lastOrNull { it.myPercent < 100 }
-                    if (tail != null) {
-                        localItemsMap[tr.id] = items.map {
-                            if (it.id == tail.id) it.copy(priority = 3) else it
-                        }
-                        recomputeLocalSchedule()
-                        persistLocalWorkspace()
+                    localItemsMap[tr.id] = items.map {
+                        if (it.id == flexTarget.id) it.copy(priority = 3, plannedStart = deferDate) else it
+                    }
+                    recomputeLocalSchedule()
+                    persistLocalWorkspace()
+                } else {
+                    scope.launch {
+                        isBusy = true
+                        runCatching {
+                            api.patchItemPlan(tr.id, flexTarget.id, priority = 3, plannedStart = deferDate)
+                            loadCloudTrackDetail(tr.id)
+                        }.onFailure { errorBanner = it.message }
+                        isBusy = false
                     }
                 }
             }
@@ -615,7 +639,7 @@ class WorkspaceController(private val scope: CoroutineScope) {
         if (existing != null) {
             focusedNoteId = existing.id
         } else {
-            val seedMd = "## ${item.title}\n\n- [ ] Key takeaways & notes\n- [ ] Questions for review\n"
+            val seedMd = "## ${item.title}\n\n${strings.starterNoteTemplate}\n"
             if (isLocalMode) {
                 val today = Clock.System.todayIn(TimeZone.currentSystemDefault()).toString()
                 val created = Note(
@@ -632,7 +656,25 @@ class WorkspaceController(private val scope: CoroutineScope) {
                 focusedNoteId = created.id
                 persistLocalWorkspace()
             } else {
-                saveNote(null, item.title, seedMd)
+                val teamId = activeTeam?.id
+                if (teamId != null) {
+                    scope.launch {
+                        isBusy = true
+                        runCatching {
+                            val created = api.createNote(
+                                teamId = teamId,
+                                trackId = tr.id,
+                                title = item.title,
+                                markdown = seedMd,
+                                itemId = item.id,
+                                itemTitle = item.title,
+                            )
+                            notes = api.notes(teamId)
+                            focusedNoteId = created.id
+                        }.onFailure { errorBanner = it.message }
+                        isBusy = false
+                    }
+                }
             }
         }
         if (startTimer && !isTimerRunning) {

@@ -92,8 +92,8 @@ android {
         applicationId = "uz.duda.shareitup"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "2.0.0"
+        versionCode = 3
+        versionName = "2.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -143,7 +143,7 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             packageName = "ShareItUp"
-            packageVersion = "2.0.0"
+            packageVersion = "2.0.1"
             description = "ShareItUp — Minimalist APS Book & Goal Planner"
             vendor = "ShareItUp"
             modules("java.instrument", "java.net.http", "java.sql", "jdk.unsupported")

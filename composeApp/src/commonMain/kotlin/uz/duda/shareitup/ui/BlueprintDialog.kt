@@ -53,6 +53,7 @@ import uz.duda.shareitup.model.TrackItem
 @Composable
 fun BlueprintDialog(
     strings: AppStrings,
+    localeCode: String = "ko",
     templates: List<PlanTemplate>,
     calendar: CalendarSettings = CalendarSettings(),
     defaultUnit: String,
@@ -61,29 +62,44 @@ fun BlueprintDialog(
     onApplyToExisting: (List<PlanTemplateChapter>) -> Unit,
     onCreateTrackFromBlueprint: (title: String, unit: String, days: Int, chapters: List<PlanTemplateChapter>) -> Unit,
 ) {
+    val localizedTemplates = remember(templates, localeCode) {
+        templates.map { ApsEngine.localizeTemplate(it, localeCode) }
+    }
     var activeTab by remember { mutableStateOf(0) } // 0=curated, 1=paste TOC, 2=auto-split
-    var selectedTemplateId by remember { mutableStateOf(templates.firstOrNull()?.id ?: "book-ddia") }
+    var selectedTemplateId by remember { mutableStateOf(localizedTemplates.firstOrNull()?.id ?: "book-ddia") }
 
     // Paste TOC state
     var unitChoice by remember { mutableStateOf(defaultUnit.ifBlank { "pages" }) }
-    var rawToc by remember {
+    var rawToc by remember(localeCode) {
         mutableStateOf(
-            "# Part I · Core Concepts\n1. Storage Engines & B-Trees - 42p\n2. Replication & Consensus - 48p\n# Part II · Practice\n3. Partitioning & Transactions - 50p"
+            when (localeCode.lowercase()) {
+                "ru" -> "# Часть 1 · Основы систем\n1. Движки хранения и B-деревья — 42 стр\n2. Репликация и кворумы — 48 стр\n# Часть 2 · Практика\n3. Шардирование и транзакции — 50 стр"
+                "ko" -> "# 파트 1 · 핵심 구조\n1. 저장소 엔진과 B-Tree - 42쪽\n2. 복제와 합의 알고리즘 - 48쪽\n# 파트 2 · 실전 응용\n3. 파티셔닝과 트랜잭션 - 50쪽"
+                else -> "# Part I · Core Concepts\n1. Storage Engines & B-Trees - 42p\n2. Replication & Consensus - 48p\n# Part II · Practice\n3. Partitioning & Transactions - 50p"
+            }
         )
     }
     var customPlanTitle by remember { mutableStateOf("") }
 
     // Auto-split state
-    var splitTitle by remember { mutableStateOf("Clean Architecture") }
+    var splitTitle by remember(localeCode) {
+        mutableStateOf(
+            when (localeCode.lowercase()) {
+                "ru" -> "Чистая архитектура"
+                "ko" -> "클린 아키텍처"
+                else -> "Clean Architecture"
+            }
+        )
+    }
     var splitTotalText by remember { mutableStateOf("360") }
     var splitChaptersText by remember { mutableStateOf("12") }
     var splitSpeedText by remember { mutableStateOf("18") }
     var targetDaysText by remember { mutableStateOf("28") }
 
-    val chosenTemplate = templates.find { it.id == selectedTemplateId } ?: templates.firstOrNull()
+    val chosenTemplate = localizedTemplates.find { it.id == selectedTemplateId } ?: localizedTemplates.firstOrNull()
 
-    val parsedChapters = remember(rawToc, unitChoice) {
-        ApsEngine.parseSyllabusLines(rawToc, planningUnit = unitChoice)
+    val parsedChapters = remember(rawToc, unitChoice, localeCode) {
+        ApsEngine.parseSyllabusLines(rawToc, planningUnit = unitChoice, localeCode = localeCode)
     }
 
     val splitChapters = remember(splitTitle, splitTotalText, splitChaptersText, splitSpeedText, unitChoice) {
@@ -237,7 +253,7 @@ fun BlueprintDialog(
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             when (activeTab) {
                                 0 -> {
-                                    templates.forEach { tpl ->
+                                    localizedTemplates.forEach { tpl ->
                                         val isSel = tpl.id == chosenTemplate?.id
                                         Surface(
                                             modifier = Modifier
@@ -267,7 +283,7 @@ fun BlueprintDialog(
                                                         modifier = Modifier.weight(1f),
                                                     )
                                                     PillBadge(
-                                                        text = "${fmtNum(tpl.totalUnits)} ${strings.unitLabel(tpl.planningUnit)} · ${fmtNum(tpl.totalHours)}h",
+                                                        text = "${fmtNum(tpl.totalUnits)} ${strings.unitLabel(tpl.planningUnit)} · ${ApsEngine.formatHoursShort(tpl.totalHours, localeCode)}",
                                                     )
                                                 }
                                                 Text(
@@ -350,7 +366,7 @@ fun BlueprintDialog(
                                     OutlinedTextField(
                                         value = targetDaysText,
                                         onValueChange = { targetDaysText = it },
-                                        label = { Text("${strings.dueDate} (days)", fontSize = 11.sp) },
+                                        label = { Text("${strings.dueDate} (${strings.daysUnitWord})", fontSize = 11.sp) },
                                         singleLine = true,
                                         modifier = Modifier.fillMaxWidth(),
                                     )
@@ -375,11 +391,11 @@ fun BlueprintDialog(
 
                             ForecastKvRow(strings.projectedFinish, liveForecast.projectedFinish.ifBlank { "—" })
                             Spacer(Modifier.height(6.dp))
-                            ForecastKvRow(strings.weeklyBudget, "${fmtNum(liveForecast.weeklyHours)}h")
+                            ForecastKvRow(strings.weeklyBudget, ApsEngine.formatHoursShort(liveForecast.weeklyHours, localeCode))
                             Spacer(Modifier.height(6.dp))
                             ForecastKvRow(
                                 strings.totalUnitsLabel,
-                                "${fmtNum(liveForecast.totalUnits)} ${strings.unitLabel(effectiveUnit)} (~${fmtNum(liveForecast.remainingHours)}h)",
+                                "${fmtNum(liveForecast.totalUnits)} ${strings.unitLabel(effectiveUnit)} (~${ApsEngine.formatHoursShort(liveForecast.remainingHours, localeCode)})",
                             )
 
                             Spacer(Modifier.height(10.dp))
@@ -412,11 +428,22 @@ fun BlueprintDialog(
                                 }
                             }
 
-                            if (liveForecast.items.isNotEmpty()) {
+                            val firstDaySlices = remember(liveForecast) {
+                                liveForecast.items
+                                    .flatMap { si -> si.daySlices.map { sl -> si.title to sl } }
+                                    .groupBy { it.second.date }
+                                    .entries
+                                    .sortedBy { it.key }
+                                    .take(3)
+                            }
+                            if (firstDaySlices.isNotEmpty()) {
                                 Spacer(Modifier.height(10.dp))
-                                liveForecast.items.take(3).forEach { si ->
+                                firstDaySlices.forEach { (dateIso, entries) ->
+                                    val firstTitle = entries.first().first
+                                    val fromU = entries.first().second.fromUnit
+                                    val toU = entries.last().second.toUnit
                                     Text(
-                                        text = "${si.plannedStart.takeLast(5)} · ${si.title.take(24)} (${fmtNum(si.bookStartUnit)}–${fmtNum(si.bookEndUnit)} ${strings.unitLabel(effectiveUnit)})",
+                                        text = "${dateIso.takeLast(5)} · ${firstTitle.take(22)} (${fmtNum(fromU)}–${fmtNum(toU)} ${strings.unitLabel(effectiveUnit)})",
                                         color = ObsidianPalette.TextSecondary,
                                         fontSize = 11.sp,
                                         maxLines = 1,

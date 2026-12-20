@@ -478,6 +478,7 @@ private fun AdaptiveWorkspaceShell(
     if (showCreateBlueprintModal) {
         BlueprintDialog(
             strings = s,
+            localeCode = controller.locale.code,
             templates = controller.templates,
             calendar = controller.calendar,
             defaultUnit = "pages",
@@ -494,6 +495,7 @@ private fun AdaptiveWorkspaceShell(
     if (showImportBlueprintModal) {
         BlueprintDialog(
             strings = s,
+            localeCode = controller.locale.code,
             templates = controller.templates,
             calendar = controller.calendar,
             defaultUnit = controller.selectedTrack?.planningUnit ?: "pages",
@@ -1421,6 +1423,7 @@ private fun PlanMatrixAndChaptersScreen(
     val sched = controller.currentSchedule
     val locCode = controller.locale.code
     var subTab by remember { mutableStateOf(0) } // 0 = Daily Schedule, 1 = All Chapters
+    var weekOffset by remember { mutableStateOf(0) }
     var selectedDayOffset by remember { mutableStateOf(0) }
     var quickTitle by remember { mutableStateOf("") }
     var quickUnits by remember { mutableStateOf("30") }
@@ -1513,10 +1516,16 @@ private fun PlanMatrixAndChaptersScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     sched.quickFixes.forEachIndexed { idx, fix ->
+                        val humanFixLabel = when (fix.kind) {
+                            "extend_deadline" -> "${s.qfExtendPrefix} ${fix.value.take(10)}"
+                            "add_hours" -> "+${ApsEngine.formatHoursShort(fix.value.toDoubleOrNull() ?: 1.0, locCode)} ${s.qfAddHoursSuffix}"
+                            "defer_flexible" -> s.qfDeferFlexible
+                            else -> fix.label
+                        }
                         if (idx == 0) {
-                            PrimaryActionBtn(text = "✓ ${fix.label}", onClick = { controller.applyQuickFix(fix) })
+                            PrimaryActionBtn(text = "✓ $humanFixLabel", onClick = { controller.applyQuickFix(fix) })
                         } else {
-                            GhostActionBtn(text = fix.label, onClick = { controller.applyQuickFix(fix) })
+                            GhostActionBtn(text = humanFixLabel, onClick = { controller.applyQuickFix(fix) })
                         }
                     }
                 }
@@ -1524,9 +1533,12 @@ private fun PlanMatrixAndChaptersScreen(
         }
 
         if (subTab == 0) {
-            val baseDate = runCatching { LocalDate.parse(sched.today.take(10)) }
+            val todayBase = runCatching { LocalDate.parse(sched.today.take(10)) }
                 .getOrElse { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
+            val baseDate = todayBase.plus(weekOffset * 7, DateTimeUnit.DAY)
             val weekDates = (0 until 7).map { offset -> baseDate.plus(offset, DateTimeUnit.DAY) }
+            val weekIsoSet = weekDates.map { it.toString() }.toSet()
+            val dayOffLookup = controller.calendar.daysOff.associate { it.date to it.availableHours }
             val dayKeyFor = { d: LocalDate ->
                 when (d.dayOfWeek) {
                     DayOfWeek.MONDAY -> "mon"
@@ -1551,8 +1563,29 @@ private fun PlanMatrixAndChaptersScreen(
                 s.daysShort.getOrElse(idx) { "" }
             }
 
+            // Week Navigation Row (< Current week >)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "${weekDates.first().toString().takeLast(5)} – ${weekDates.last().toString().takeLast(5)}",
+                    color = ObsidianPalette.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GhostActionBtn(text = "‹", onClick = { weekOffset -= 1 })
+                    GhostActionBtn(text = s.currentWeekLabel, onClick = { weekOffset = 0 })
+                    GhostActionBtn(text = "›", onClick = { weekOffset += 1 })
+                }
+            }
+
             if (isDesktopWide) {
                 // Desktop 7-Day Schedule Matrix (matches Figma 6:10)
+                val activeWeekItems = sched.items.filter { si -> si.daySlices.any { it.date in weekIsoSet } }
+                val rowsToRender = activeWeekItems.ifEmpty { sched.items.take(8) }
                 MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 0.dp) {
                     Row(
                         modifier = Modifier
@@ -1580,7 +1613,7 @@ private fun PlanMatrixAndChaptersScreen(
                     }
 
                     val uLbl = s.unitLabel(track.planningUnit)
-                    sched.items.take(8).forEach { si ->
+                    rowsToRender.forEach { si ->
                         HorizontalDivider(color = ObsidianPalette.BorderSubtle)
                         Row(
                             modifier = Modifier
@@ -1665,8 +1698,9 @@ private fun PlanMatrixAndChaptersScreen(
                             modifier = Modifier.weight(1.9f),
                         )
                         weekDates.forEach { d ->
+                            val iso = d.toString()
                             val k = dayKeyFor(d)
-                            val hrs = controller.calendar.weeklyHours[k] ?: 0.0
+                            val hrs = dayOffLookup[iso] ?: (controller.calendar.weeklyHours[k] ?: 0.0)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -1674,12 +1708,13 @@ private fun PlanMatrixAndChaptersScreen(
                                     .clickable {
                                         val next = if (hrs >= 3.5) 0.0 else hrs + 0.5
                                         val m = controller.calendar.weeklyHours.toMutableMap().apply { put(k, next) }
-                                        controller.saveCalendarSettings(controller.calendar.copy(weeklyHours = m))
+                                        val cleanedOff = controller.calendar.daysOff.filterNot { it.date == iso }
+                                        controller.saveCalendarSettings(controller.calendar.copy(weeklyHours = m, daysOff = cleanedOff))
                                     }
                                     .padding(vertical = 4.dp, horizontal = 4.dp),
                             ) {
                                 Text(
-                                    text = if (hrs > 0.0) "${fmtNum(hrs)}h" else s.dayOffWord,
+                                    text = if (hrs > 0.0) ApsEngine.formatHoursShort(hrs, locCode) else s.dayOffWord,
                                     color = if (hrs > 0.0) ObsidianPalette.AccentLavender else ObsidianPalette.TextMuted,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium,
@@ -2207,7 +2242,7 @@ private fun GoalsAndRhythmScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${s.weeklyBudget}: ${fmtNum(totalWeekly)}h",
+                    text = "${s.weeklyBudget}: ${ApsEngine.formatHoursShort(totalWeekly, controller.locale.code)}",
                     color = ObsidianPalette.TextMuted,
                     fontSize = 12.sp,
                 )
@@ -2281,7 +2316,7 @@ private fun GoalsAndRhythmScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(s.capacityHeader, color = ObsidianPalette.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                PillBadge(text = "${fmtNum(totalWeekly)}h / wk")
+                PillBadge(text = "${ApsEngine.formatHoursShort(totalWeekly, controller.locale.code)} ${s.qfAddHoursSuffix}")
             }
             Spacer(Modifier.height(4.dp))
             Text(s.weeklyScheduleSubtitle, color = ObsidianPalette.TextSecondary, fontSize = 12.sp)
@@ -2324,7 +2359,7 @@ private fun GoalsAndRhythmScreen(
                             )
                         }
                         Text(
-                            text = if (hrs > 0.0) "${fmtNum(hrs)}h" else s.dayOffWord,
+                            text = if (hrs > 0.0) ApsEngine.formatHoursShort(hrs, controller.locale.code) else s.dayOffWord,
                             color = if (hrs > 0.0) ObsidianPalette.AccentLavender else ObsidianPalette.TextMuted,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -2356,7 +2391,7 @@ private fun GoalsAndRhythmScreen(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "${currentPlatformLabel()} · v2.0.0 · ${controller.serverUrl}",
+                        text = "${currentPlatformLabel()} · v2.0.1 · ${controller.serverUrl}",
                         color = ObsidianPalette.TextMuted,
                         fontSize = 11.sp,
                     )

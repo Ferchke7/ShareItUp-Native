@@ -8,12 +8,12 @@ Pre-built installers and mobile packages are published automatically on [GitHub 
 
 | Platform | Package | Description |
 | :--- | :--- | :--- |
-| **Android** | `ShareItUp-v2.0.0-android.apk` | Direct-installable Android APK (Android 8.0+) |
-| **macOS** | `ShareItUp-v2.0.0-macos.dmg` | Native macOS Desktop app bundle + System Tray Focus Widget |
-| **Windows** | `ShareItUp-v2.0.0-windows-x64.msi` | Native Windows x64 MSI installer + System Tray Focus Widget |
-| **Linux** | `ShareItUp-v2.0.0-linux-amd64.deb` | Debian / Ubuntu native `.deb` package + Floating Focus Widget |
-| **Universal JVM** | `ShareItUp-v2.0.0-desktop-universal.jar` | Portable standalone UberJAR (`java -jar ...`) |
-| **Apple iOS** | `ShareItUp-v2.0.0-ios-arm64-framework.zip` | Compiled Kotlin/Native `ComposeApp.framework` + SwiftUI Xcode host (`iosApp/`) |
+| **Android** | `ShareItUp-v2.0.1-android.apk` | Direct-installable Android APK (Android 8.0+) |
+| **macOS** | `ShareItUp-v2.0.1-macos.dmg` | Native macOS Desktop app bundle + System Tray Focus Widget |
+| **Windows** | `ShareItUp-v2.0.1-windows-x64.msi` | Native Windows x64 MSI installer + System Tray Focus Widget |
+| **Linux** | `ShareItUp-v2.0.1-linux-amd64.deb` | Debian / Ubuntu native `.deb` package + Floating Focus Widget |
+| **Universal JVM** | `ShareItUp-v2.0.1-desktop-universal.jar` | Portable standalone UberJAR (`java -jar ...`) |
+| **Apple iOS** | `ShareItUp-v2.0.1-ios-arm64-framework.zip` | Compiled Kotlin/Native `ComposeApp.framework` + SwiftUI Xcode host (`iosApp/`) |
 
 ## What's New in 2.0 (ShareItUp 3.0 Redesign)
 

@@ -97,9 +97,17 @@ private data class UpdateProgressRequest(
 )
 
 @Serializable
+private data class PatchItemPlanRequest(
+    val priority: Int,
+    @SerialName("planned_start") val plannedStart: String,
+)
+
+@Serializable
 private data class CreateNoteRequest(
     @SerialName("team_id") val teamId: String,
     @SerialName("track_id") val trackId: String = "",
+    @SerialName("item_id") val itemId: String = "",
+    @SerialName("item_title") val itemTitle: String = "",
     val title: String,
     val markdown: String,
     val collection: String = "notes",
@@ -318,6 +326,20 @@ class ShareItUpApi(
         return decodeListOrThrow(resp)
     }
 
+    suspend fun patchItemPlan(trackId: String, itemId: String, priority: Int, plannedStart: String) {
+        val resp = client.patch(endpoint("/api/v1/tracks/$trackId/items/$itemId")) {
+            contentType(ContentType.Application.Json)
+            sessionToken?.let {
+                header(HttpHeaders.Authorization, "Bearer $it")
+                header("X-Session-Token", it)
+            }
+            setBody(PatchItemPlanRequest(priority = priority, plannedStart = plannedStart))
+        }
+        if (!resp.status.isSuccess()) {
+            throw IllegalStateException("HTTP ${resp.status.value}")
+        }
+    }
+
     suspend fun deleteItem(trackId: String, itemId: String) {
         client.delete(endpoint("/api/v1/tracks/$trackId/items/$itemId")) {
             sessionToken?.let {
@@ -398,14 +420,30 @@ class ShareItUpApi(
         return decodeListOrThrow(resp)
     }
 
-    suspend fun createNote(teamId: String, trackId: String, title: String, markdown: String): Note {
+    suspend fun createNote(
+        teamId: String,
+        trackId: String,
+        title: String,
+        markdown: String,
+        itemId: String = "",
+        itemTitle: String = "",
+    ): Note {
         val resp = client.post(endpoint("/api/v1/notes")) {
             contentType(ContentType.Application.Json)
             sessionToken?.let {
                 header(HttpHeaders.Authorization, "Bearer $it")
                 header("X-Session-Token", it)
             }
-            setBody(CreateNoteRequest(teamId = teamId, trackId = trackId, title = title, markdown = markdown))
+            setBody(
+                CreateNoteRequest(
+                    teamId = teamId,
+                    trackId = trackId,
+                    itemId = itemId,
+                    itemTitle = itemTitle,
+                    title = title,
+                    markdown = markdown,
+                )
+            )
         }
         return decodeOrThrow(resp)
     }

@@ -52,35 +52,42 @@ fun main() = application {
     var showMiniWidget by remember { mutableStateOf(false) }
 
     if (isTraySupported) {
+        val s = controller.strings
         Tray(
             icon = ShareItUpTrayIcon,
             tooltip = "ShareItUp · ${fmtTimer(controller.timerSecondsLeft)}",
             onAction = { showMiniWidget = !showMiniWidget },
             menu = {
-                Item("Open ShareItUp") {
+                Item(s.trayOpenApp) {
                     showMainWindow = true
                 }
-                Item(if (showMiniWidget) "Hide Focus Widget" else "Show Focus Widget (⌘⇧Space)") {
+                Item(if (showMiniWidget) s.trayHideWidget else s.trayShowWidget) {
                     showMiniWidget = !showMiniWidget
                 }
                 Item(
                     if (controller.isTimerRunning) {
-                        "Pause Focus (${fmtTimer(controller.timerSecondsLeft)})"
+                        "${s.pauseTimer} (${fmtTimer(controller.timerSecondsLeft)})"
                     } else {
-                        "Start Focus 25:00"
+                        "${s.startTimer} 25:00"
                     }
                 ) {
                     controller.toggleTimer()
                 }
                 Separator()
-                Item("Quit ShareItUp", onClick = ::exitApplication)
+                Item(s.trayQuitApp, onClick = ::exitApplication)
             },
         )
     }
 
     if (showMainWindow) {
         Window(
-            onCloseRequest = ::exitApplication,
+            onCloseRequest = {
+                if (isTraySupported && showMiniWidget) {
+                    showMainWindow = false
+                } else {
+                    exitApplication()
+                }
+            },
             state = mainWindowState,
             title = "ShareItUp 3.0 — Minimalist APS Book & Notes Workspace",
             onPreviewKeyEvent = { ev ->
