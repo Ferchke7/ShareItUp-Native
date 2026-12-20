@@ -62,6 +62,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.datetime.Clock
+import kotlinx.datetime.DateTimeUnit
+import kotlinx.datetime.DayOfWeek
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.plus
+import kotlinx.datetime.todayIn
 import uz.duda.shareitup.aps.ApsEngine
 import uz.duda.shareitup.i18n.AppStrings
 import uz.duda.shareitup.model.FocusItem
@@ -82,13 +89,17 @@ import uz.duda.shareitup.ui.ShareItUpTheme
 import uz.duda.shareitup.ui.fmtNum
 import uz.duda.shareitup.ui.fmtTimer
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 @Composable
-fun ShareItUpApp() {
+fun ShareItUpApp(
+    externalController: WorkspaceController? = null,
+    onToggleMiniWidget: (() -> Unit)? = null,
+) {
     val scope = rememberCoroutineScope()
-    val controller = remember { WorkspaceController(scope) }
+    val controller = externalController ?: remember { WorkspaceController(scope) }
 
-    ShareItUpTheme {
+    ShareItUpTheme(isDark = controller.isDarkTheme) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = ObsidianPalette.BgCanvas,
@@ -105,7 +116,152 @@ fun ShareItUpApp() {
                 }
 
                 else -> {
-                    AdaptiveWorkspaceShell(controller)
+                    AdaptiveWorkspaceShell(
+                        controller = controller,
+                        onToggleMiniWidget = onToggleMiniWidget,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Floating Menu-Bar / System Tray Focus Companion Widget (matches Figma 8:165).
+ * Always on top over PDF readers or IDEs on macOS, Windows, and Linux.
+ */
+@Composable
+fun MiniFocusWidgetSurface(
+    controller: WorkspaceController,
+    onOpenMainWindow: () -> Unit,
+) {
+    ShareItUpTheme(isDark = controller.isDarkTheme) {
+        val s = controller.strings
+        val track = controller.selectedTrack
+        val topFocus = controller.currentSchedule?.todaysFocus?.firstOrNull()
+        val uLabel = s.unitLabel(track?.planningUnit ?: "pages")
+        var thoughtText by remember { mutableStateOf("") }
+
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = ObsidianPalette.BgSidebar,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.5.dp, ObsidianPalette.AccentViolet),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s.miniWidgetTitle.uppercase(),
+                            color = ObsidianPalette.AccentLavender,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        PillBadge(
+                            text = "⌘⇧Space",
+                            textColor = ObsidianPalette.TextSecondary,
+                            bgColor = ObsidianPalette.BgElevated,
+                            modifier = Modifier.clickable { onOpenMainWindow() },
+                        )
+                    }
+
+                    // Active Book Slice + Countdown Row
+                    MinimalCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        padding = 12.dp,
+                        backgroundColor = ObsidianPalette.BgCard,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = topFocus?.title ?: track?.title ?: s.appTitle,
+                                    color = ObsidianPalette.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (topFocus != null) {
+                                        "${fmtNum(topFocus.bookFromUnit)} → ${fmtNum(topFocus.bookTargetUnit)} $uLabel"
+                                    } else {
+                                        s.nothingLeftToday
+                                    },
+                                    color = ObsidianPalette.Emerald,
+                                    fontSize = 11.sp,
+                                    maxLines = 1,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = fmtTimer(controller.timerSecondsLeft),
+                                color = ObsidianPalette.AccentLavender,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.clickable { controller.toggleTimer() },
+                            )
+                        }
+                    }
+
+                    // Quick Markdown Thought Capture
+                    OutlinedTextField(
+                        value = thoughtText,
+                        onValueChange = { thoughtText = it },
+                        placeholder = { Text(s.quickThoughtPlaceholder, fontSize = 11.5.sp) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(74.dp),
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (thoughtText.isNotBlank()) {
+                        GhostActionBtn(
+                            text = "+ ${s.saveQuickThoughtBtn}",
+                            onClick = {
+                                controller.appendQuickThought(thoughtText)
+                                thoughtText = ""
+                            },
+                        )
+                    }
+                    PrimaryActionBtn(
+                        text = if (topFocus != null) {
+                            "✓ ${fmtNum(topFocus.bookTargetUnit)} $uLabel"
+                        } else if (controller.isTimerRunning) {
+                            s.pauseTimer
+                        } else {
+                            s.startTimer
+                        },
+                        onClick = {
+                            if (thoughtText.isNotBlank()) {
+                                controller.appendQuickThought(thoughtText)
+                                thoughtText = ""
+                            }
+                            if (topFocus != null) {
+                                controller.completeFocusSlice(topFocus)
+                            } else {
+                                controller.toggleTimer()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
@@ -132,7 +288,7 @@ private fun AuthWelcomeScreen(controller: WorkspaceController) {
     ) {
         MinimalCard(
             modifier = Modifier
-                .widthIn(max = 430.dp)
+                .widthIn(max = 440.dp)
                 .fillMaxWidth(),
             padding = 24.dp,
             backgroundColor = ObsidianPalette.BgSidebar,
@@ -159,7 +315,22 @@ private fun AuthWelcomeScreen(controller: WorkspaceController) {
                         fontWeight = FontWeight.Bold,
                     )
                 }
-                LanguageSelectorPill(current = controller.locale, onSelect = controller::setAppLocale)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(ObsidianPalette.BgElevated)
+                            .clickable { controller.toggleTheme() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (controller.isDarkTheme) "☀" else "☾",
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 12.sp,
+                        )
+                    }
+                    LanguageSelectorPill(current = controller.locale, onSelect = controller::setAppLocale)
+                }
             }
 
             Spacer(Modifier.height(6.dp))
@@ -171,7 +342,6 @@ private fun AuthWelcomeScreen(controller: WorkspaceController) {
 
             Spacer(Modifier.height(18.dp))
 
-            // 1-Tap Local Mode CTA (Minimalist zero-friction start)
             PrimaryActionBtn(
                 text = s.startLocalMode,
                 onClick = controller::startLocalMode,
@@ -188,7 +358,6 @@ private fun AuthWelcomeScreen(controller: WorkspaceController) {
             HorizontalDivider(color = ObsidianPalette.BorderSubtle)
             Spacer(Modifier.height(14.dp))
 
-            // Cloud Auth Section (progress.duda.uz)
             if (controller.pending2faToken != null) {
                 OutlinedTextField(
                     value = otpInput,
@@ -298,7 +467,10 @@ private fun AuthWelcomeScreen(controller: WorkspaceController) {
 }
 
 @Composable
-private fun AdaptiveWorkspaceShell(controller: WorkspaceController) {
+private fun AdaptiveWorkspaceShell(
+    controller: WorkspaceController,
+    onToggleMiniWidget: (() -> Unit)?,
+) {
     val s = controller.strings
     var showCreateBlueprintModal by remember { mutableStateOf(false) }
     var showImportBlueprintModal by remember { mutableStateOf(false) }
@@ -307,6 +479,7 @@ private fun AdaptiveWorkspaceShell(controller: WorkspaceController) {
         BlueprintDialog(
             strings = s,
             templates = controller.templates,
+            calendar = controller.calendar,
             defaultUnit = "pages",
             createNewTrackMode = true,
             onDismiss = { showCreateBlueprintModal = false },
@@ -322,6 +495,7 @@ private fun AdaptiveWorkspaceShell(controller: WorkspaceController) {
         BlueprintDialog(
             strings = s,
             templates = controller.templates,
+            calendar = controller.calendar,
             defaultUnit = controller.selectedTrack?.planningUnit ?: "pages",
             createNewTrackMode = false,
             onDismiss = { showImportBlueprintModal = false },
@@ -339,21 +513,24 @@ private fun AdaptiveWorkspaceShell(controller: WorkspaceController) {
 
         if (isDesktopWide) {
             Row(modifier = Modifier.fillMaxSize().systemBarsPadding()) {
-                DesktopSidebar(
+                UnifiedDesktopSidebar(
                     controller = controller,
                     onOpenNewPlanModal = { showCreateBlueprintModal = true },
+                    onToggleMiniWidget = onToggleMiniWidget,
                 )
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
                         .background(ObsidianPalette.BgCanvas)
-                        .padding(horizontal = 28.dp, vertical = 22.dp),
+                        .padding(horizontal = 32.dp, vertical = 26.dp),
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    Box(modifier = Modifier.widthIn(max = 880.dp).fillMaxSize()) {
+                    val maxContentWidth = if (controller.currentSection == NavSection.NOTES) 1140.dp else 940.dp
+                    Box(modifier = Modifier.widthIn(max = maxContentWidth).fillMaxSize()) {
                         MainSectionContent(
                             controller = controller,
+                            isDesktopWide = true,
                             onOpenCreateModal = { showCreateBlueprintModal = true },
                             onOpenImportModal = { showImportBlueprintModal = true },
                         )
@@ -382,6 +559,7 @@ private fun AdaptiveWorkspaceShell(controller: WorkspaceController) {
                 ) {
                     MainSectionContent(
                         controller = controller,
+                        isDesktopWide = false,
                         onOpenCreateModal = { showCreateBlueprintModal = true },
                         onOpenImportModal = { showImportBlueprintModal = true },
                     )
@@ -391,146 +569,277 @@ private fun AdaptiveWorkspaceShell(controller: WorkspaceController) {
     }
 }
 
+/**
+ * Unified 264dp Sidebar (matches Figma 5:11, 8:11, and 8:165).
+ */
 @Composable
-private fun DesktopSidebar(
+private fun UnifiedDesktopSidebar(
     controller: WorkspaceController,
     onOpenNewPlanModal: () -> Unit,
+    onToggleMiniWidget: (() -> Unit)?,
 ) {
     val s = controller.strings
+    val activeTrack = controller.selectedTrack
+    val sched = controller.currentSchedule
+    val uLbl = s.unitLabel(activeTrack?.planningUnit ?: "pages")
+
     Column(
         modifier = Modifier
-            .width(248.dp)
+            .width(264.dp)
             .fillMaxHeight()
             .background(ObsidianPalette.BgSidebar)
             .border(BorderStroke(1.dp, ObsidianPalette.BorderSubtle))
             .padding(16.dp),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(
+        Column(
+            modifier = Modifier.weight(1f, fill = false),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // 1. Active Book / Goal Switcher Card + Theme Toggle
+            MinimalCard(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                padding = 10.dp,
+                backgroundColor = ObsidianPalette.BgCard,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
                         modifier = Modifier
-                            .size(24.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(ObsidianPalette.AccentViolet),
-                        contentAlignment = Alignment.Center,
+                            .weight(1f)
+                            .clickable {
+                                if (controller.tracks.size > 1) {
+                                    val idx = controller.tracks.indexOfFirst { it.id == activeTrack?.id }
+                                    val next = controller.tracks[(idx + 1) % controller.tracks.size]
+                                    controller.selectTrack(next.id)
+                                } else {
+                                    controller.currentSection = NavSection.GOALS
+                                }
+                            },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
                     ) {
-                        Text("S", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(ObsidianPalette.AccentSoftBg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("📘", fontSize = 13.sp)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = activeTrack?.title ?: s.appTitle,
+                                color = ObsidianPalette.TextPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (sched != null && sched.totalUnits > 0.0) {
+                                    "${fmtNum(sched.completedUnits)} / ${fmtNum(sched.totalUnits)} $uLbl · ${activeTrack?.myProgress ?: 0}%"
+                                } else {
+                                    "${activeTrack?.myProgress ?: 0}%"
+                                },
+                                color = ObsidianPalette.TextMuted,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                            )
+                        }
                     }
-                    Text(
-                        text = s.appTitle,
-                        color = ObsidianPalette.TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                    )
-                }
-                IconButton(onClick = controller::refreshWorkspace, modifier = Modifier.size(28.dp)) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = s.syncNow,
-                        tint = ObsidianPalette.TextSecondary,
-                        modifier = Modifier.size(16.dp),
-                    )
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(7.dp))
+                                .clickable { controller.toggleTheme() }
+                                .padding(6.dp),
+                        ) {
+                            Text(
+                                text = if (controller.isDarkTheme) "☀" else "☾",
+                                color = ObsidianPalette.TextSecondary,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        IconButton(onClick = controller::refreshWorkspace, modifier = Modifier.size(26.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = s.syncNow,
+                                tint = ObsidianPalette.TextSecondary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+                    }
                 }
             }
 
-            LanguageSelectorPill(
-                current = controller.locale,
-                onSelect = controller::setAppLocale,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            // Primary Navigation
+            // 2. Primary 3-Screen Navigation (Today, Plan & Time, All Books & Goals)
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SidebarNavRow(Icons.Default.CheckCircle, s.navToday, controller.currentSection == NavSection.TODAY) {
+                val todayHrs = sched?.todayAvailable ?: 2.0
+                SidebarNavRow(
+                    icon = Icons.Default.CheckCircle,
+                    label = s.navToday,
+                    meta = ApsEngine.formatDurationHuman(todayHrs, controller.locale.code),
+                    selected = controller.currentSection == NavSection.TODAY,
+                ) {
                     controller.currentSection = NavSection.TODAY
                 }
-                SidebarNavRow(Icons.AutoMirrored.Filled.List, s.navPlan, controller.currentSection == NavSection.PLAN) {
+                SidebarNavRow(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    label = s.navPlan,
+                    meta = sched?.projectedFinish?.takeLast(5).orEmpty(),
+                    selected = controller.currentSection == NavSection.PLAN,
+                ) {
                     controller.currentSection = NavSection.PLAN
                 }
-                SidebarNavRow(Icons.Default.Create, s.navNotes, controller.currentSection == NavSection.NOTES) {
-                    controller.currentSection = NavSection.NOTES
+                SidebarNavRow(
+                    icon = Icons.Default.Settings,
+                    label = s.navGoals,
+                    meta = "${controller.tracks.size}",
+                    selected = controller.currentSection == NavSection.GOALS || controller.currentSection == NavSection.CAPACITY,
+                ) {
+                    controller.currentSection = NavSection.GOALS
                 }
-                SidebarNavRow(Icons.Default.Settings, s.navCapacity, controller.currentSection == NavSection.CAPACITY) {
-                    controller.currentSection = NavSection.CAPACITY
+            }
+
+            // Optional Desktop Floating Widget button (matches Figma 8:165)
+            if (onToggleMiniWidget != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(ObsidianPalette.BgElevated)
+                        .clickable { onToggleMiniWidget() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "📌 ${s.miniWidgetTitle}",
+                            color = ObsidianPalette.TextSecondary,
+                            fontSize = 11.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "⌘⇧Space",
+                            color = ObsidianPalette.TextMuted,
+                            fontSize = 10.sp,
+                        )
+                    }
                 }
             }
 
             HorizontalDivider(color = ObsidianPalette.BorderSubtle)
 
-            // Active Plans / Books Switcher
+            // 3. Book Chapters & Notes Tree
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = s.projectsHeader,
+                    text = s.bookNotesHeader,
                     color = ObsidianPalette.TextMuted,
-                    fontSize = 11.sp,
+                    fontSize = 10.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { onOpenNewPlanModal() }
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                ) {
-                    Text("+ ${s.newProject}", color = ObsidianPalette.AccentLavender, fontSize = 11.sp)
-                }
+                Text(
+                    text = "+ ${s.newNote}",
+                    color = ObsidianPalette.AccentLavender,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clickable {
+                        controller.focusedItemId = null
+                        controller.focusedNoteId = null
+                        controller.currentSection = NavSection.NOTES
+                    },
+                )
             }
 
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                controller.tracks.forEach { tr ->
-                    val active = tr.id == controller.selectedTrack?.id
+                controller.currentItems.forEach { item ->
+                    val done = item.myPercent >= 100
+                    val inFocus = !done && (item.myPercent > 0 || sched?.todaysFocus?.firstOrNull()?.itemId == item.id)
+                    val selected = controller.currentSection == NavSection.NOTES && controller.focusedItemId == item.id
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) ObsidianPalette.BgElevated else Color.Transparent)
-                            .clickable { controller.selectTrack(tr.id) }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(if (selected) ObsidianPalette.AccentSoftBg else Color.Transparent)
+                            .clickable { controller.openChapterFocusNote(item, startTimer = false) }
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
                     ) {
                         Text(
-                            text = tr.title,
-                            color = if (active) ObsidianPalette.TextPrimary else ObsidianPalette.TextSecondary,
+                            text = if (done) "✓" else if (inFocus) "●" else "○",
+                            color = when {
+                                done -> ObsidianPalette.Emerald
+                                inFocus -> ObsidianPalette.AccentLavender
+                                else -> ObsidianPalette.TextMuted
+                            },
+                            fontSize = 11.sp,
+                        )
+                        Text(
+                            text = item.title,
+                            color = if (selected) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
                             fontSize = 12.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "${tr.myProgress}%",
-                            color = if (active) ObsidianPalette.AccentLavender else ObsidianPalette.TextMuted,
-                            fontSize = 11.sp,
                         )
                     }
                 }
             }
         }
 
-        // Bottom Workspace Status
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            HorizontalDivider(color = ObsidianPalette.BorderSubtle)
+        // 4. Bottom CTA + Sync Status + Language Pill
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(ObsidianPalette.AccentSoftBg)
+                    .clickable { onOpenNewPlanModal() }
+                    .padding(vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "+ ${s.newProject}",
+                    color = ObsidianPalette.AccentLavender,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable {
+                            if (controller.isLocalMode) controller.showAuthScreen = true else controller.logout()
+                        },
+                ) {
                     Box(
                         modifier = Modifier
                             .size(7.dp)
@@ -545,14 +854,7 @@ private fun DesktopSidebar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    text = if (controller.isLocalMode) s.connectCloud else s.logout,
-                    color = ObsidianPalette.AccentLavender,
-                    fontSize = 11.sp,
-                    modifier = Modifier.clickable {
-                        if (controller.isLocalMode) controller.showAuthScreen = true else controller.logout()
-                    },
-                )
+                LanguageSelectorPill(current = controller.locale, onSelect = controller::setAppLocale)
             }
         }
     }
@@ -562,31 +864,47 @@ private fun DesktopSidebar(
 private fun SidebarNavRow(
     icon: ImageVector,
     label: String,
+    meta: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(9.dp))
             .background(if (selected) ObsidianPalette.AccentSoftBg else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = if (selected) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
-            modifier = Modifier.size(17.dp),
-        )
-        Text(
-            text = label,
-            color = if (selected) ObsidianPalette.TextPrimary else ObsidianPalette.TextSecondary,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+            modifier = Modifier.weight(1f),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = if (selected) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = label,
+                color = if (selected) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
+                fontSize = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (meta.isNotBlank()) {
+            Text(
+                text = meta,
+                color = if (selected) ObsidianPalette.AccentLavender else ObsidianPalette.TextMuted,
+                fontSize = 11.sp,
+            )
+        }
     }
 }
 
@@ -607,30 +925,38 @@ private fun MobileTopHeader(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PillBadge(
+                text = "📘 ${controller.selectedTrack?.title?.take(18) ?: controller.strings.appTitle} · ${controller.selectedTrack?.myProgress ?: 0}%",
+                textColor = ObsidianPalette.TextPrimary,
+                bgColor = ObsidianPalette.BgElevated,
+                modifier = Modifier.clickable { controller.currentSection = NavSection.GOALS },
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillBadge(
+                    text = "▶ ${fmtTimer(controller.timerSecondsLeft)}",
+                    textColor = ObsidianPalette.AccentLavender,
+                    bgColor = ObsidianPalette.AccentSoftBg,
+                    modifier = Modifier.clickable { controller.toggleTimer() },
+                )
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ObsidianPalette.AccentViolet),
-                    contentAlignment = Alignment.Center,
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(ObsidianPalette.BgElevated)
+                        .clickable { controller.toggleTheme() }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
-                    Text("S", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                    Text(
+                        text = if (controller.isDarkTheme) "☀" else "☾",
+                        color = ObsidianPalette.TextPrimary,
+                        fontSize = 11.5.sp,
+                    )
                 }
-                Text(
-                    text = controller.selectedTrack?.title ?: controller.strings.appTitle,
-                    color = ObsidianPalette.TextPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 185.dp),
-                )
+                LanguageSelectorPill(current = controller.locale, onSelect = controller::setAppLocale)
             }
-            LanguageSelectorPill(current = controller.locale, onSelect = controller::setAppLocale)
         }
 
-        // Horizontal quick switcher for books/plans on mobile
+        // Quick horizontal book pills + New Plan
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -642,29 +968,30 @@ private fun MobileTopHeader(
                 val sel = tr.id == controller.selectedTrack?.id
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(RoundedCornerShape(999.dp))
                         .background(if (sel) ObsidianPalette.AccentSoftBg else ObsidianPalette.BgCard)
                         .border(
                             1.dp,
                             if (sel) ObsidianPalette.AccentViolet else ObsidianPalette.BorderSubtle,
-                            RoundedCornerShape(7.dp),
+                            RoundedCornerShape(999.dp),
                         )
                         .clickable { controller.selectTrack(tr.id) }
-                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "${tr.title.take(22)} · ${tr.myProgress}%",
+                        text = tr.title.take(22),
                         color = if (sel) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
                         fontSize = 11.sp,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                     )
                 }
             }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .background(ObsidianPalette.BgElevated)
                     .clickable { onOpenCreateModal() }
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 Text("+ ${controller.strings.newProject}", color = ObsidianPalette.AccentLavender, fontSize = 11.sp)
             }
@@ -683,11 +1010,13 @@ private fun MobileBottomNav(controller: WorkspaceController) {
             Triple(NavSection.TODAY, Icons.Default.CheckCircle, s.navToday),
             Triple(NavSection.PLAN, Icons.AutoMirrored.Filled.List, s.navPlan),
             Triple(NavSection.NOTES, Icons.Default.Create, s.navNotes),
-            Triple(NavSection.CAPACITY, Icons.Default.Settings, s.navCapacity),
+            Triple(NavSection.GOALS, Icons.Default.Settings, s.navCapacity),
         )
         items.forEach { (sec, icon, label) ->
+            val active = controller.currentSection == sec ||
+                (sec == NavSection.GOALS && controller.currentSection == NavSection.CAPACITY)
             NavigationBarItem(
-                selected = controller.currentSection == sec,
+                selected = active,
                 onClick = { controller.currentSection = sec },
                 icon = { Icon(icon, contentDescription = label, modifier = Modifier.size(19.dp)) },
                 label = { Text(label, fontSize = 11.sp, maxLines = 1) },
@@ -706,6 +1035,7 @@ private fun MobileBottomNav(controller: WorkspaceController) {
 @Composable
 private fun MainSectionContent(
     controller: WorkspaceController,
+    isDesktopWide: Boolean,
     onOpenCreateModal: () -> Unit,
     onOpenImportModal: () -> Unit,
 ) {
@@ -722,10 +1052,10 @@ private fun MainSectionContent(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(err, color = Color(0xFFFCA5A5), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text(err, color = ObsidianPalette.Danger, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     Text(
                         text = "×",
-                        color = Color.White,
+                        color = ObsidianPalette.TextPrimary,
                         fontSize = 15.sp,
                         modifier = Modifier.clickable { controller.dismissBanners() }.padding(horizontal = 6.dp),
                     )
@@ -734,302 +1064,364 @@ private fun MainSectionContent(
         }
 
         when (controller.currentSection) {
-            NavSection.TODAY -> TodayScreen(
+            NavSection.TODAY -> TodayCockpitScreen(
                 controller = controller,
+                isDesktopWide = isDesktopWide,
                 onOpenImportModal = onOpenImportModal,
                 onOpenCreateModal = onOpenCreateModal,
             )
 
-            NavSection.PLAN -> PlanScreen(
+            NavSection.PLAN -> PlanMatrixAndChaptersScreen(
                 controller = controller,
+                isDesktopWide = isDesktopWide,
                 onOpenCreateModal = onOpenCreateModal,
                 onOpenImportModal = onOpenImportModal,
             )
 
-            NavSection.NOTES -> NotesScreen(controller)
-            NavSection.CAPACITY -> CapacityScreen(controller)
+            NavSection.NOTES -> SplitFocusNotesScreen(
+                controller = controller,
+                isDesktopWide = isDesktopWide,
+            )
+
+            NavSection.GOALS, NavSection.CAPACITY -> GoalsAndRhythmScreen(
+                controller = controller,
+                onOpenCreateModal = onOpenCreateModal,
+            )
         }
     }
 }
 
+/**
+ * Screen 01 · Calm Today Cockpit with 3-Zone Book Page Progress Bar (matches Figma 5:10, 8:10, 9:10).
+ */
 @Composable
-private fun TodayScreen(
+private fun TodayCockpitScreen(
     controller: WorkspaceController,
+    isDesktopWide: Boolean,
     onOpenImportModal: () -> Unit,
     onOpenCreateModal: () -> Unit,
 ) {
     val s = controller.strings
     val track = controller.selectedTrack
     val sched = controller.currentSchedule
+    val locCode = controller.locale.code
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
         if (track == null) {
             MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 24.dp) {
                 Text(s.nothingLeftToday, color = ObsidianPalette.TextSecondary, fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
-                PrimaryActionBtn(text = s.newProject, onClick = onOpenCreateModal)
+                PrimaryActionBtn(text = "+ ${s.newProject}", onClick = onOpenCreateModal)
             }
             return@Column
         }
 
-        // Clean Header + KPI Strip
+        // Header
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Bottom,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "${sched?.today ?: ""}  ·  ${ApsEngine.formatDurationHuman(sched?.todayAvailable ?: 2.0, locCode)}",
+                    color = ObsidianPalette.TextMuted,
+                    fontSize = 12.5.sp,
+                )
                 Text(
                     text = s.todayFocusTitle,
                     color = ObsidianPalette.TextPrimary,
-                    fontSize = 20.sp,
+                    fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
                 )
-                Text(
-                    text = track.title,
-                    color = ObsidianPalette.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            }
+
+            if (sched != null) {
+                PillBadge(
+                    text = if (sched.isOverloaded) "⚠ ${sched.projectedFinish}" else "✓ ${sched.projectedFinish}",
+                    textColor = if (sched.isOverloaded) ObsidianPalette.Amber else ObsidianPalette.Emerald,
+                    bgColor = if (sched.isOverloaded) ObsidianPalette.AmberSoft else ObsidianPalette.EmeraldSoft,
                 )
             }
-            GhostActionBtn(text = s.importBookBlueprint, onClick = onOpenImportModal)
         }
 
-        if (sched != null) {
-            val unitLbl = s.unitLabel(sched.planningUnit.ifBlank { track.planningUnit })
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                MetricTile(
-                    label = s.projectedFinish,
-                    value = sched.projectedFinish.ifBlank { "—" },
-                    accent = if (sched.isOverloaded) ObsidianPalette.Amber else ObsidianPalette.Emerald,
-                    modifier = Modifier.weight(1f),
-                )
-                MetricTile(
-                    label = s.weeklyBudget,
-                    value = "${fmtNum(sched.weeklyHours)}h / ${fmtNum(sched.requiredWeeklyHours)}h",
-                    accent = ObsidianPalette.AccentLavender,
-                    modifier = Modifier.weight(1f),
-                )
-                MetricTile(
-                    label = unitLbl,
-                    value = "${fmtNum(sched.completedUnits)} / ${fmtNum(sched.totalUnits)}",
-                    accent = ObsidianPalette.TextPrimary,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+        val heroFocus = sched?.todaysFocus?.firstOrNull()
+        val heroItem = heroFocus?.let { f -> controller.currentItems.find { it.id == f.itemId } }
 
-            // Overload Quick-Fix Banner (only if overloaded)
-            if (sched.isOverloaded && sched.quickFixes.isNotEmpty()) {
-                MinimalCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    padding = 12.dp,
-                    backgroundColor = ObsidianPalette.AmberSoft,
-                    borderColor = ObsidianPalette.Amber,
-                ) {
-                    Text(
-                        text = "${s.overloadedAlert} (-${fmtNum(sched.deficitHours)}h)",
-                        color = ObsidianPalette.Amber,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        sched.quickFixes.forEach { fix ->
-                            GhostActionBtn(
-                                text = fix.label,
-                                onClick = { controller.applyQuickFix(fix) },
-                            )
-                        }
+        if (heroFocus != null) {
+            HeroFocusCard(
+                focus = heroFocus,
+                totalBookUnits = max(heroFocus.bookEndUnit, sched.totalUnits),
+                strings = s,
+                localeCode = locCode,
+                isDesktopWide = isDesktopWide,
+                fallbackUnit = track.planningUnit,
+                onStartFocusNote = {
+                    if (heroItem != null) {
+                        controller.openChapterFocusNote(heroItem, startTimer = true)
+                    } else {
+                        controller.toggleTimer()
                     }
-                }
+                },
+                onCompleteSlice = { controller.completeFocusSlice(heroFocus) },
+            )
+        } else {
+            MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 22.dp) {
+                Text(s.nothingLeftToday, color = ObsidianPalette.TextSecondary, fontSize = 13.5.sp)
+                Spacer(Modifier.height(12.dp))
+                GhostActionBtn(text = s.importBookBlueprint, onClick = onOpenImportModal)
             }
+        }
 
-            // Calm Focus Timer Strip
-            MinimalCard(
-                modifier = Modifier.fillMaxWidth(),
-                padding = 12.dp,
-                backgroundColor = ObsidianPalette.BgSidebar,
-            ) {
+        // Numbered Daily Queue
+        val queue = sched?.todaysFocus.orEmpty()
+        if (queue.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = null,
-                            tint = ObsidianPalette.AccentLavender,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Text(
-                            text = s.focusTimer,
-                            color = ObsidianPalette.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                        Text(
-                            text = fmtTimer(controller.timerSecondsLeft),
-                            color = ObsidianPalette.TextPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GhostActionBtn(
-                            text = if (controller.isTimerRunning) s.pauseTimer else s.startTimer,
-                            onClick = controller::toggleTimer,
-                        )
-                        GhostActionBtn(
-                            text = "25m",
-                            onClick = { controller.resetTimer(25) },
-                        )
-                    }
-                }
-            }
-
-            // Concrete Daily Focus Slices
-            if (sched.todaysFocus.isEmpty()) {
-                MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 20.dp) {
-                    Text(s.nothingLeftToday, color = ObsidianPalette.TextSecondary, fontSize = 13.sp)
-                    Spacer(Modifier.height(10.dp))
-                    GhostActionBtn(text = s.importBookBlueprint, onClick = onOpenImportModal)
-                }
-            } else {
-                sched.todaysFocus.forEach { focus ->
-                    FocusSliceCard(
-                        focus = focus,
-                        strings = s,
-                        fallbackUnit = track.planningUnit,
-                        onComplete = { controller.completeFocusSlice(focus) },
+                    Text(
+                        text = s.dailyQueueHeader,
+                        color = ObsidianPalette.TextPrimary,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = "${s.navPlan} →",
+                        color = ObsidianPalette.AccentLavender,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.clickable { controller.currentSection = NavSection.PLAN },
                     )
                 }
+
+                queue.forEachIndexed { idx, f ->
+                    val uLbl = s.unitLabel(f.unitName.ifBlank { track.planningUnit })
+                    MinimalCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { controller.completeFocusSlice(f) },
+                        padding = 14.dp,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text(
+                                    text = (idx + 1).toString().padStart(2, '0'),
+                                    color = ObsidianPalette.TextMuted,
+                                    fontSize = 12.sp,
+                                )
+                                Text(
+                                    text = "${f.title} (${fmtNum(f.bookFromUnit)}–${fmtNum(f.bookTargetUnit)} $uLbl)",
+                                    color = ObsidianPalette.TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            PillBadge(
+                                text = ApsEngine.formatDurationHuman(f.hoursToday, locCode),
+                                textColor = if (idx == 0) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
+                                bgColor = if (idx == 0) ObsidianPalette.AccentSoftBg else ObsidianPalette.BgElevated,
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = s.calmApsHint,
+                    color = ObsidianPalette.TextMuted,
+                    fontSize = 12.sp,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun MetricTile(
-    label: String,
-    value: String,
-    accent: Color,
-    modifier: Modifier = Modifier,
-) {
-    MinimalCard(modifier = modifier, padding = 12.dp) {
-        Text(
-            text = label,
-            color = ObsidianPalette.TextMuted,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = value,
-            color = accent,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun FocusSliceCard(
+private fun HeroFocusCard(
     focus: FocusItem,
+    totalBookUnits: Double,
     strings: AppStrings,
+    localeCode: String,
+    isDesktopWide: Boolean,
     fallbackUnit: String,
-    onComplete: () -> Unit,
+    onStartFocusNote: () -> Unit,
+    onCompleteSlice: () -> Unit,
 ) {
     val uLabel = strings.unitLabel(focus.unitName.ifBlank { fallbackUnit })
-    val sliceText = if (focus.unitSize > 0.0) {
-        "${fmtNum(focus.fromUnit)} → ${fmtNum(focus.targetUnit)} / ${fmtNum(focus.unitSize)} $uLabel  ·  ~${fmtNum(focus.hoursToday)}h"
-    } else {
-        "${focus.fromPercent}% → ${focus.targetPercent}%  ·  ~${fmtNum(focus.hoursToday)}h"
-    }
+    val bFrom = if (focus.bookFromUnit > 0.0) focus.bookFromUnit else max(1.0, focus.fromUnit + 1.0)
+    val bTarget = max(bFrom, if (focus.bookTargetUnit > 0.0) focus.bookTargetUnit else focus.targetUnit)
+    val deltaU = max(1.0, bTarget - bFrom + 1.0)
+    val refTotal = max(bTarget, totalBookUnits)
+    val readFraction = ((bFrom - 1.0) / refTotal).toFloat().coerceIn(0f, 0.8f)
+    val todayFraction = (deltaU / refTotal).toFloat().coerceIn(0.12f, 1f - readFraction)
+    val remFraction = (1f - readFraction - todayFraction).coerceAtLeast(0f)
 
     MinimalCard(
         modifier = Modifier.fillMaxWidth(),
-        padding = 16.dp,
-        borderColor = if (focus.isCritical) ObsidianPalette.BorderFocus else ObsidianPalette.BorderSubtle,
+        padding = if (isDesktopWide) 24.dp else 18.dp,
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillBadge(
+                    text = if (focus.chapterIndex > 0) "${focus.chapterIndex} / ${focus.totalChapters}" else strings.criticalBadge,
+                )
                 if (focus.groupName.isNotBlank()) {
-                    PillBadge(
+                    Text(
                         text = focus.groupName,
-                        textColor = ObsidianPalette.TextSecondary,
-                        bgColor = ObsidianPalette.BgElevated,
+                        color = ObsidianPalette.TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (focus.isCritical) {
-                    PillBadge(text = strings.criticalBadge)
-                }
             }
-            Text(
-                text = "${focus.fromPercent}% → ${focus.targetPercent}%",
-                color = ObsidianPalette.AccentLavender,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+            PillBadge(
+                text = "~${ApsEngine.formatDurationHuman(focus.hoursToday, localeCode)}",
+                textColor = ObsidianPalette.TextPrimary,
+                bgColor = ObsidianPalette.BgElevated,
             )
         }
 
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = focus.title,
-            color = ObsidianPalette.TextPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = sliceText,
-            color = ObsidianPalette.Emerald,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-        )
-
-        Spacer(Modifier.height(10.dp))
-        LinearProgressIndicator(
-            progress = { (focus.targetPercent / 100f).coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)),
-            color = ObsidianPalette.AccentViolet,
-            trackColor = ObsidianPalette.BgElevated,
-        )
-
         Spacer(Modifier.height(12.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            PrimaryActionBtn(text = strings.completeTarget, onClick = onComplete)
+        Text(
+            text = "${fmtNum(bFrom)}–${fmtNum(bTarget)} $uLabel: ${focus.title}",
+            color = ObsidianPalette.TextPrimary,
+            fontSize = if (isDesktopWide) 20.sp else 17.5.sp,
+            fontWeight = FontWeight.Bold,
+        )
+
+        Spacer(Modifier.height(14.dp))
+
+        // 3-Zone Visual Page Progress Box
+        MinimalCard(
+            modifier = Modifier.fillMaxWidth(),
+            padding = 14.dp,
+            backgroundColor = ObsidianPalette.BgSidebar,
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "+${fmtNum(deltaU)} $uLabel (${fmtNum(bFrom)} → ${fmtNum(bTarget)})",
+                    color = ObsidianPalette.AccentLavender,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "${focus.targetPercent}%",
+                    color = ObsidianPalette.Emerald,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+
+            Spacer(Modifier.height(9.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(9.dp)
+                    .clip(RoundedCornerShape(999.dp)),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                if (readFraction > 0.02f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(readFraction)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(ObsidianPalette.Emerald),
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(todayFraction)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(ObsidianPalette.AccentViolet),
+                )
+                if (remFraction > 0.02f) {
+                    Box(
+                        modifier = Modifier
+                            .weight(remFraction)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(ObsidianPalette.BorderStrong),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("■ ${strings.alreadyReadLabel}", color = ObsidianPalette.Emerald, fontSize = 11.sp)
+                Text("■ ${strings.plannedTodayLabel}", color = ObsidianPalette.AccentLavender, fontSize = 11.sp)
+                Text("■ ${strings.remainingNextLabel}", color = ObsidianPalette.TextMuted, fontSize = 11.sp)
+            }
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        if (isDesktopWide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PrimaryActionBtn(text = strings.startFocusWithNote, onClick = onStartFocusNote)
+                GhostActionBtn(text = "${strings.completeTarget} (${fmtNum(bTarget)} $uLabel)", onClick = onCompleteSlice)
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PrimaryActionBtn(
+                    text = "${strings.completeTarget} (${fmtNum(bTarget)} $uLabel)",
+                    onClick = onCompleteSlice,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                GhostActionBtn(
+                    text = strings.openChapterNote,
+                    onClick = onStartFocusNote,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
 
+/**
+ * Screen 04 · Plan & Time: Overload Resolution + 7-Day Matrix (Desktop) / 7-Day Date Strip (Mobile) + Chapters Checklist.
+ */
 @Composable
-private fun PlanScreen(
+private fun PlanMatrixAndChaptersScreen(
     controller: WorkspaceController,
+    isDesktopWide: Boolean,
     onOpenCreateModal: () -> Unit,
     onOpenImportModal: () -> Unit,
 ) {
     val s = controller.strings
     val track = controller.selectedTrack
-    var showTimeline by remember { mutableStateOf(false) }
+    val sched = controller.currentSchedule
+    val locCode = controller.locale.code
+    var subTab by remember { mutableStateOf(0) } // 0 = Daily Schedule, 1 = All Chapters
+    var selectedDayOffset by remember { mutableStateOf(0) }
     var quickTitle by remember { mutableStateOf("") }
     var quickUnits by remember { mutableStateOf("30") }
 
@@ -1037,49 +1429,338 @@ private fun PlanScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = track?.title ?: s.projectsHeader,
-                color = ObsidianPalette.TextPrimary,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                if (sched != null && track != null) {
+                    Text(
+                        text = "${fmtNum(sched.completedUnits)} / ${fmtNum(sched.totalUnits)} ${s.unitLabel(track.planningUnit)} · ${s.dueDate}: ${track.dueDate}",
+                        color = ObsidianPalette.TextMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Text(
+                    text = track?.title ?: s.projectsHeader,
+                    color = ObsidianPalette.TextPrimary,
+                    fontSize = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GhostActionBtn(text = "+ ${s.newProject}", onClick = onOpenCreateModal)
-                PrimaryActionBtn(text = s.importBookBlueprint, onClick = onOpenImportModal)
+                GhostActionBtn(text = s.importBookBlueprint, onClick = onOpenImportModal)
             }
         }
 
-        if (track == null) return@Column
+        if (track == null || sched == null) return@Column
 
-        // Sub-view toggle: Chapters vs CPM Timeline
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GhostActionBtn(text = s.viewChapters, onClick = { showTimeline = false })
-                GhostActionBtn(text = s.viewTimeline, onClick = { showTimeline = true })
+        // Sub-Tabs: Daily Schedule vs All Chapters
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val tabs = listOf(s.viewTimeline, "${s.viewChapters} (${controller.currentItems.size})")
+            tabs.forEachIndexed { idx, lbl ->
+                val active = subTab == idx
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (active) ObsidianPalette.AccentSoftBg else ObsidianPalette.BgCard)
+                        .border(
+                            1.dp,
+                            if (active) ObsidianPalette.AccentViolet else ObsidianPalette.BorderSubtle,
+                            RoundedCornerShape(9.dp),
+                        )
+                        .clickable { subTab = idx }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        text = lbl,
+                        color = if (active) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
+                        fontSize = 12.5.sp,
+                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                }
             }
-            PillBadge(
-                text = "${controller.currentItems.size} · ${track.myProgress}%",
-                textColor = ObsidianPalette.Emerald,
-                bgColor = ObsidianPalette.EmeraldSoft,
-            )
         }
 
-        if (!showTimeline) {
-            // Quick inline chapter adder
+        // Human Overload Resolution Card (matches Figma 6:86 & 9:97)
+        if (sched.isOverloaded && sched.quickFixes.isNotEmpty()) {
+            MinimalCard(
+                modifier = Modifier.fillMaxWidth(),
+                padding = 16.dp,
+                backgroundColor = ObsidianPalette.AmberSoft,
+                borderColor = ObsidianPalette.Amber,
+            ) {
+                Text(
+                    text = "${s.overloadedAlert} (~${ApsEngine.formatDurationHuman(sched.deficitHours, locCode)})",
+                    color = ObsidianPalette.Amber,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = s.overloadCalmDesc,
+                    color = ObsidianPalette.TextPrimary,
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    sched.quickFixes.forEachIndexed { idx, fix ->
+                        if (idx == 0) {
+                            PrimaryActionBtn(text = "✓ ${fix.label}", onClick = { controller.applyQuickFix(fix) })
+                        } else {
+                            GhostActionBtn(text = fix.label, onClick = { controller.applyQuickFix(fix) })
+                        }
+                    }
+                }
+            }
+        }
+
+        if (subTab == 0) {
+            val baseDate = runCatching { LocalDate.parse(sched.today.take(10)) }
+                .getOrElse { Clock.System.todayIn(TimeZone.currentSystemDefault()) }
+            val weekDates = (0 until 7).map { offset -> baseDate.plus(offset, DateTimeUnit.DAY) }
+            val dayKeyFor = { d: LocalDate ->
+                when (d.dayOfWeek) {
+                    DayOfWeek.MONDAY -> "mon"
+                    DayOfWeek.TUESDAY -> "tue"
+                    DayOfWeek.WEDNESDAY -> "wed"
+                    DayOfWeek.THURSDAY -> "thu"
+                    DayOfWeek.FRIDAY -> "fri"
+                    DayOfWeek.SATURDAY -> "sat"
+                    else -> "sun"
+                }
+            }
+            val shortWd = { d: LocalDate ->
+                val idx = when (d.dayOfWeek) {
+                    DayOfWeek.MONDAY -> 0
+                    DayOfWeek.TUESDAY -> 1
+                    DayOfWeek.WEDNESDAY -> 2
+                    DayOfWeek.THURSDAY -> 3
+                    DayOfWeek.FRIDAY -> 4
+                    DayOfWeek.SATURDAY -> 5
+                    else -> 6
+                }
+                s.daysShort.getOrElse(idx) { "" }
+            }
+
+            if (isDesktopWide) {
+                // Desktop 7-Day Schedule Matrix (matches Figma 6:10)
+                MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 0.dp) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ObsidianPalette.BgSidebar)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s.viewChapters,
+                            color = ObsidianPalette.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1.9f),
+                        )
+                        weekDates.forEach { d ->
+                            Text(
+                                text = "${shortWd(d)} ${d.dayOfMonth}",
+                                color = ObsidianPalette.TextPrimary,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    val uLbl = s.unitLabel(track.planningUnit)
+                    sched.items.take(8).forEach { si ->
+                        HorizontalDivider(color = ObsidianPalette.BorderSubtle)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1.9f).padding(end = 8.dp)) {
+                                Text(
+                                    text = si.title,
+                                    color = ObsidianPalette.TextPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${fmtNum(si.bookStartUnit)}–${fmtNum(si.bookEndUnit)} $uLbl · ${si.myPercent}%",
+                                    color = ObsidianPalette.TextMuted,
+                                    fontSize = 10.5.sp,
+                                )
+                            }
+                            weekDates.forEach { d ->
+                                val iso = d.toString()
+                                val sl = si.daySlices.find { it.date == iso }
+                                Box(modifier = Modifier.weight(1f).padding(horizontal = 2.dp)) {
+                                    if (sl != null) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(ObsidianPalette.AccentSoftBg)
+                                                .clickable {
+                                                    controller.updateItemPercent(si.itemId, (si.myPercent + 35).coerceAtMost(100), sl.hours)
+                                                }
+                                                .padding(vertical = 5.dp, horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                                Text(
+                                                    text = "${fmtNum(sl.fromUnit)}–${fmtNum(sl.toUnit)}",
+                                                    color = ObsidianPalette.AccentLavender,
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                )
+                                                Text(
+                                                    text = ApsEngine.formatDurationHuman(sl.hours, locCode),
+                                                    color = ObsidianPalette.TextSecondary,
+                                                    fontSize = 9.5.sp,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "—",
+                                            color = ObsidianPalette.TextMuted,
+                                            fontSize = 11.sp,
+                                            modifier = Modifier.padding(horizontal = 6.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Clickable Daily Free Hours Footer Row
+                    HorizontalDivider(color = ObsidianPalette.BorderSubtle)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(ObsidianPalette.BgSidebar)
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = s.freePerDayRow,
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1.9f),
+                        )
+                        weekDates.forEach { d ->
+                            val k = dayKeyFor(d)
+                            val hrs = controller.calendar.weeklyHours[k] ?: 0.0
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        val next = if (hrs >= 3.5) 0.0 else hrs + 0.5
+                                        val m = controller.calendar.weeklyHours.toMutableMap().apply { put(k, next) }
+                                        controller.saveCalendarSettings(controller.calendar.copy(weeklyHours = m))
+                                    }
+                                    .padding(vertical = 4.dp, horizontal = 4.dp),
+                            ) {
+                                Text(
+                                    text = if (hrs > 0.0) "${fmtNum(hrs)}h" else s.dayOffWord,
+                                    color = if (hrs > 0.0) ObsidianPalette.AccentLavender else ObsidianPalette.TextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Mobile 7-Day Horizontal Date Strip + Vertical Day Cards (matches Figma 9:97)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    weekDates.forEachIndexed { idx, d ->
+                        val sel = selectedDayOffset == idx
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(11.dp))
+                                .background(if (sel) ObsidianPalette.AccentViolet else ObsidianPalette.BgCard)
+                                .border(
+                                    1.dp,
+                                    if (sel) ObsidianPalette.AccentViolet else ObsidianPalette.BorderSubtle,
+                                    RoundedCornerShape(11.dp),
+                                )
+                                .clickable { selectedDayOffset = idx }
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = shortWd(d),
+                                    color = if (sel) Color.White else ObsidianPalette.TextMuted,
+                                    fontSize = 10.sp,
+                                )
+                                Text(
+                                    text = "${d.dayOfMonth}",
+                                    color = if (sel) Color.White else ObsidianPalette.TextPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                val chosenDate = weekDates.getOrElse(selectedDayOffset) { weekDates.first() }
+                val chosenIso = chosenDate.toString()
+                val dayHits = sched.items.mapNotNull { si ->
+                    si.daySlices.find { it.date == chosenIso }?.let { sl -> si to sl }
+                }
+                val uLbl = s.unitLabel(track.planningUnit)
+
+                if (dayHits.isEmpty()) {
+                    MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 18.dp) {
+                        Text(s.dayOffWord, color = ObsidianPalette.TextSecondary, fontSize = 13.sp)
+                    }
+                } else {
+                    dayHits.forEach { (si, sl) ->
+                        MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 14.dp) {
+                            Text(si.title, color = ObsidianPalette.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                PillBadge(text = "${fmtNum(sl.fromUnit)} – ${fmtNum(sl.toUnit)} $uLbl")
+                                Text(
+                                    text = ApsEngine.formatDurationHuman(sl.hours, locCode),
+                                    color = ObsidianPalette.TextSecondary,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Sub-tab 1: All Chapters & Checklist
             MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 12.dp) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1113,32 +1794,16 @@ private fun PlanScreen(
                 }
             }
 
-            // Grouped chapters list
-            val grouped = controller.currentItems.groupBy { it.groupName }
-            grouped.forEach { (group, list) ->
-                if (group.isNotBlank()) {
-                    Text(
-                        text = group,
-                        color = ObsidianPalette.TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-                list.forEach { item ->
-                    ChapterItemRow(
-                        item = item,
-                        unitLabel = s.unitLabel(track.planningUnit),
-                        onStepProgress = { nextPct -> controller.updateItemPercent(item.id, nextPct) },
-                        onDelete = { controller.removeItem(item.id) },
-                    )
-                }
-            }
-        } else {
-            val scheduled = controller.currentSchedule?.items.orEmpty()
-            val maxEnd = max(1, scheduled.maxOfOrNull { it.endDayIndex } ?: 1)
-            scheduled.forEach { si ->
-                TimelineRow(si = si, maxDayIndex = maxEnd, criticalLabel = s.criticalBadge)
+            val schedById = sched.items.associateBy { it.itemId }
+            controller.currentItems.forEach { item ->
+                ChapterItemRow(
+                    item = item,
+                    schedItem = schedById[item.id],
+                    unitLabel = s.unitLabel(track.planningUnit),
+                    onOpenNote = { controller.openChapterFocusNote(item, startTimer = false) },
+                    onStepProgress = { nextPct -> controller.updateItemPercent(item.id, nextPct) },
+                    onDelete = { controller.removeItem(item.id) },
+                )
             }
         }
     }
@@ -1147,28 +1812,35 @@ private fun PlanScreen(
 @Composable
 private fun ChapterItemRow(
     item: TrackItem,
+    schedItem: ScheduledItem?,
     unitLabel: String,
+    onOpenNote: () -> Unit,
     onStepProgress: (Int) -> Unit,
     onDelete: () -> Unit,
 ) {
     val done = item.myPercent >= 100
-    MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 12.dp) {
+    MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 13.dp) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f).clickable { onOpenNote() }) {
                 Text(
                     text = item.title,
                     color = if (done) ObsidianPalette.TextMuted else ObsidianPalette.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
+                val rangeStr = if (schedItem != null && schedItem.bookEndUnit > 0.0) {
+                    "${fmtNum(schedItem.bookStartUnit)}–${fmtNum(schedItem.bookEndUnit)} $unitLabel"
+                } else {
+                    "${fmtNum(item.unitSize)} $unitLabel"
+                }
                 Text(
-                    text = "${fmtNum(item.unitSize)} $unitLabel · ~${fmtNum(item.normHours)}h · ${item.myPercent}%",
+                    text = "$rangeStr · ~${fmtNum(item.normHours)}h · ${item.myPercent}%",
                     color = ObsidianPalette.TextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 11.5.sp,
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1181,7 +1853,7 @@ private fun ChapterItemRow(
                         Icon(Icons.Default.Check, contentDescription = "Done", tint = ObsidianPalette.Emerald, modifier = Modifier.size(17.dp))
                     }
                 } else {
-                    PillBadge(text = "100%", textColor = ObsidianPalette.Emerald, bgColor = ObsidianPalette.EmeraldSoft)
+                    PillBadge(text = "✓ 100%", textColor = ObsidianPalette.Emerald, bgColor = ObsidianPalette.EmeraldSoft)
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.Delete, contentDescription = "Delete", tint = ObsidianPalette.TextMuted, modifier = Modifier.size(15.dp))
@@ -1191,204 +1863,332 @@ private fun ChapterItemRow(
     }
 }
 
+/**
+ * Screen 05 · Split Focus Mode (Desktop 6:223 / 8:95) + Mobile Sticky Page Tracker (9:158).
+ */
 @Composable
-private fun TimelineRow(
-    si: ScheduledItem,
-    maxDayIndex: Int,
-    criticalLabel: String,
+private fun SplitFocusNotesScreen(
+    controller: WorkspaceController,
+    isDesktopWide: Boolean,
 ) {
-    val startFraction = (si.startDayIndex.toFloat() / maxDayIndex.toFloat()).coerceIn(0f, 0.92f)
-    val widthFraction = (((si.endDayIndex - si.startDayIndex + 1).toFloat()) / (maxDayIndex + 1).toFloat()).coerceIn(0.08f, 1f - startFraction)
-
-    MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 12.dp) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = si.title,
-                color = ObsidianPalette.TextPrimary,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (si.isCritical) {
-                    PillBadge(text = criticalLabel)
-                }
-                Text(
-                    text = "${si.plannedStart.takeLast(5)} → ${si.plannedEnd.takeLast(5)}",
-                    color = ObsidianPalette.TextSecondary,
-                    fontSize = 11.sp,
-                )
-            }
-        }
-        Spacer(Modifier.height(8.dp))
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(ObsidianPalette.BgElevated),
-        ) {
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (startFraction > 0.01f) {
-                    Spacer(Modifier.weight(startFraction))
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(widthFraction)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (si.isCritical) ObsidianPalette.AccentViolet else ObsidianPalette.Emerald),
-                )
-                val tail = 1f - startFraction - widthFraction
-                if (tail > 0.01f) {
-                    Spacer(Modifier.weight(tail))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun NotesScreen(controller: WorkspaceController) {
     val s = controller.strings
-    var search by remember { mutableStateOf("") }
-    var editingNoteId by remember { mutableStateOf<String?>(controller.notes.firstOrNull()?.id) }
+    val track = controller.selectedTrack
+    val sched = controller.currentSchedule
+    val uLbl = s.unitLabel(track?.planningUnit ?: "pages")
+
+    var editingNoteId by remember(controller.focusedNoteId) {
+        mutableStateOf(controller.focusedNoteId ?: controller.notes.firstOrNull()?.id)
+    }
     val selectedNote: Note? = controller.notes.find { it.id == editingNoteId }
 
+    val linkedItem: TrackItem? = remember(controller.focusedItemId, selectedNote, controller.currentItems) {
+        controller.currentItems.find { it.id == controller.focusedItemId }
+            ?: selectedNote?.let { n -> controller.currentItems.find { it.id == n.itemId || it.title.equals(n.title, ignoreCase = true) } }
+            ?: controller.currentItems.firstOrNull { it.myPercent < 100 }
+    }
+    val linkedSched = linkedItem?.let { li -> sched?.items?.find { it.itemId == li.id } }
+    val linkedFocus = linkedItem?.let { li -> sched?.todaysFocus?.find { it.itemId == li.id } }
+
+    val itemSize = max(1.0, linkedItem?.unitSize ?: 30.0)
+    val bookEnd = linkedSched?.bookEndUnit?.takeIf { it > 0.0 } ?: itemSize
+    val bookOffset = max(0.0, bookEnd - itemSize)
+    val initialPage = (bookOffset + itemSize * ((linkedItem?.myPercent ?: 0) / 100.0)).roundToInt()
+    var pageCursor by remember(linkedItem?.id, linkedItem?.myPercent) { mutableStateOf(initialPage) }
+
     var draftTitle by remember(editingNoteId, selectedNote?.title) {
-        mutableStateOf(selectedNote?.title ?: "")
+        mutableStateOf(selectedNote?.title ?: linkedItem?.title ?: "")
     }
     var draftBody by remember(editingNoteId, selectedNote?.markdown) {
         mutableStateOf(selectedNote?.markdown ?: "")
     }
 
-    val filtered = controller.notes.filter {
-        search.isBlank() ||
-            it.title.contains(search, ignoreCase = true) ||
-            it.markdown.contains(search, ignoreCase = true)
+    val saveBothProgressAndNote = { targetPage: Int ->
+        val clampedP = targetPage.coerceIn(bookOffset.roundToInt(), bookEnd.roundToInt())
+        pageCursor = clampedP
+        if (draftTitle.isNotBlank() || draftBody.isNotBlank()) {
+            controller.saveNote(editingNoteId, draftTitle, draftBody)
+        }
+        if (linkedItem != null) {
+            val pct = (((clampedP - bookOffset) / itemSize) * 100.0).roundToInt().coerceIn(0, 100)
+            controller.updateItemPercent(linkedItem.id, pct)
+        }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+    val editorColumn: @Composable (Modifier) -> Unit = { mod ->
+        Column(
+            modifier = mod.verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(s.notesHeader, color = ObsidianPalette.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            PrimaryActionBtn(
-                text = "+ ${s.newNote}",
-                onClick = {
-                    editingNoteId = null
-                    draftTitle = ""
-                    draftBody = ""
-                },
-            )
-        }
-
-        OutlinedTextField(
-            value = search,
-            onValueChange = { search = it },
-            placeholder = { Text(s.searchNotesPlaceholder, fontSize = 12.sp) },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        // Horizontal note selector pills
-        if (filtered.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                filtered.forEach { n ->
-                    val sel = n.id == editingNoteId
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (sel) ObsidianPalette.AccentSoftBg else ObsidianPalette.BgCard)
-                            .border(
-                                1.dp,
-                                if (sel) ObsidianPalette.AccentViolet else ObsidianPalette.BorderSubtle,
-                                RoundedCornerShape(8.dp),
-                            )
-                            .clickable {
-                                editingNoteId = n.id
-                                draftTitle = n.title
-                                draftBody = n.markdown
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                    ) {
-                        Text(
-                            text = n.title.take(28),
-                            color = if (sel) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
-                            fontSize = 12.sp,
-                        )
-                    }
-                }
-            }
-        }
-
-        // Clean Obsidian-like Markdown Editor Card
-        MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 16.dp) {
-            OutlinedTextField(
-                value = draftTitle,
-                onValueChange = { draftTitle = it },
-                placeholder = { Text(s.noteTitlePlaceholder, fontSize = 13.sp) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = draftBody,
-                onValueChange = { draftBody = it },
-                placeholder = { Text(s.noteBodyPlaceholder, fontSize = 13.sp) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(240.dp),
-            )
-            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (editingNoteId != null) {
-                    GhostActionBtn(
-                        text = s.delete,
-                        onClick = {
-                            editingNoteId?.let { controller.deleteNote(it) }
-                            editingNoteId = null
-                            draftTitle = ""
-                            draftBody = ""
-                        },
-                    )
-                } else {
-                    Spacer(Modifier.width(1.dp))
-                }
-                PrimaryActionBtn(
-                    text = s.save,
-                    enabled = draftTitle.isNotBlank() || draftBody.isNotBlank(),
+                Text(s.notesHeader, color = ObsidianPalette.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                GhostActionBtn(
+                    text = "+ ${s.newNote}",
                     onClick = {
-                        controller.saveNote(editingNoteId, draftTitle, draftBody)
+                        editingNoteId = null
+                        draftTitle = ""
+                        draftBody = ""
                     },
                 )
             }
+
+            if (controller.notes.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    controller.notes.forEach { n ->
+                        val sel = n.id == editingNoteId
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (sel) ObsidianPalette.AccentSoftBg else ObsidianPalette.BgCard)
+                                .border(
+                                    1.dp,
+                                    if (sel) ObsidianPalette.AccentViolet else ObsidianPalette.BorderSubtle,
+                                    RoundedCornerShape(999.dp),
+                                )
+                                .clickable {
+                                    editingNoteId = n.id
+                                    draftTitle = n.title
+                                    draftBody = n.markdown
+                                }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                        ) {
+                            Text(
+                                text = n.title.take(26),
+                                color = if (sel) ObsidianPalette.AccentLavender else ObsidianPalette.TextSecondary,
+                                fontSize = 11.5.sp,
+                            )
+                        }
+                    }
+                }
+            }
+
+            MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 16.dp) {
+                if (linkedItem != null) {
+                    PillBadge(
+                        text = "${linkedItem.title.take(30)} (${fmtNum(bookOffset + 1)}–${fmtNum(bookEnd)} $uLbl)",
+                    )
+                    Spacer(Modifier.height(10.dp))
+                }
+                OutlinedTextField(
+                    value = draftTitle,
+                    onValueChange = { draftTitle = it },
+                    placeholder = { Text(s.noteTitlePlaceholder, fontSize = 13.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = draftBody,
+                    onValueChange = { draftBody = it },
+                    placeholder = { Text(s.noteBodyPlaceholder, fontSize = 13.sp) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (isDesktopWide) 320.dp else 210.dp),
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (editingNoteId != null) {
+                        GhostActionBtn(
+                            text = s.delete,
+                            onClick = {
+                                editingNoteId?.let { controller.deleteNote(it) }
+                                editingNoteId = null
+                                draftTitle = ""
+                                draftBody = ""
+                            },
+                        )
+                    } else {
+                        Spacer(Modifier.width(1.dp))
+                    }
+                    PrimaryActionBtn(
+                        text = s.save,
+                        enabled = draftTitle.isNotBlank() || draftBody.isNotBlank(),
+                        onClick = { controller.saveNote(editingNoteId, draftTitle, draftBody) },
+                    )
+                }
+            }
+
+            // Mobile Sticky Page Progress Card (< 760dp, matches Figma 9:158)
+            if (!isDesktopWide && linkedItem != null) {
+                MinimalCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    padding = 14.dp,
+                    borderColor = ObsidianPalette.AccentViolet,
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${s.stoppedAtPageLabel} $pageCursor / ${bookEnd.roundToInt()} $uLbl",
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        PillBadge(
+                            text = "${fmtTimer(controller.timerSecondsLeft)} ▶",
+                            modifier = Modifier.clickable { controller.toggleTimer() },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        GhostActionBtn(
+                            text = "−5",
+                            onClick = { pageCursor = (pageCursor - 5).coerceAtLeast(bookOffset.roundToInt()) },
+                        )
+                        val normTarget = (linkedFocus?.bookTargetUnit ?: bookEnd).roundToInt()
+                        GhostActionBtn(
+                            text = "$normTarget (${s.normReachedShort})",
+                            onClick = { pageCursor = normTarget },
+                        )
+                        PrimaryActionBtn(
+                            text = "${s.save} ✓",
+                            onClick = { saveBothProgressAndNote(pageCursor) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
         }
+    }
+
+    if (isDesktopWide) {
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            editorColumn(Modifier.weight(1f))
+
+            // Right Companion Drawer: Pomodoro + Tactile Page Tracker (matches Figma 6:315 & 8:95)
+            Column(
+                modifier = Modifier
+                    .width(296.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                MinimalCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    padding = 18.dp,
+                    backgroundColor = ObsidianPalette.BgSidebar,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        PillBadge(text = s.focusTimer)
+                        Text(
+                            text = fmtTimer(controller.timerSecondsLeft),
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            GhostActionBtn(
+                                text = if (controller.isTimerRunning) s.pauseTimer else s.startTimer,
+                                onClick = controller::toggleTimer,
+                            )
+                            GhostActionBtn(
+                                text = "+5m",
+                                onClick = { controller.addTimerMinutes(5) },
+                            )
+                        }
+                    }
+                }
+
+                if (linkedItem != null) {
+                    MinimalCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        padding = 16.dp,
+                        backgroundColor = ObsidianPalette.BgSidebar,
+                    ) {
+                        Text(
+                            text = s.stoppedAtPageLabel,
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            color = ObsidianPalette.BgCard,
+                            border = BorderStroke(1.5.dp, ObsidianPalette.AccentViolet),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "$pageCursor $uLbl",
+                                    color = ObsidianPalette.AccentLavender,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = "/ ${bookEnd.roundToInt()}",
+                                    color = ObsidianPalette.Emerald,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            GhostActionBtn(
+                                text = "−5",
+                                onClick = { pageCursor = (pageCursor - 5).coerceAtLeast(bookOffset.roundToInt()) },
+                            )
+                            GhostActionBtn(
+                                text = "+5",
+                                onClick = { pageCursor = (pageCursor + 5).coerceAtMost(bookEnd.roundToInt()) },
+                            )
+                            val normTarget = (linkedFocus?.bookTargetUnit ?: bookEnd).roundToInt()
+                            GhostActionBtn(
+                                text = "$normTarget ✓",
+                                onClick = { pageCursor = normTarget },
+                            )
+                        }
+
+                        Spacer(Modifier.height(10.dp))
+                        PrimaryActionBtn(
+                            text = "${s.save} ($pageCursor $uLbl) ✓",
+                            onClick = { saveBothProgressAndNote(pageCursor) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+    } else {
+        editorColumn(Modifier.fillMaxSize())
     }
 }
 
+/**
+ * Screen 06 · All Books, Courses & Goals + Interactive 7-Day Free Time Bar Editor (matches Figma 7:10).
+ */
 @Composable
-private fun CapacityScreen(controller: WorkspaceController) {
+private fun GoalsAndRhythmScreen(
+    controller: WorkspaceController,
+    onOpenCreateModal: () -> Unit,
+) {
     val s = controller.strings
     val cal = controller.calendar
     val dayKeys = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -1398,119 +2198,144 @@ private fun CapacityScreen(controller: WorkspaceController) {
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(s.capacityHeader, color = ObsidianPalette.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-            PillBadge(text = "${fmtNum(totalWeekly)} h / wk")
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${s.weeklyBudget}: ${fmtNum(totalWeekly)}h",
+                    color = ObsidianPalette.TextMuted,
+                    fontSize = 12.sp,
+                )
+                Text(
+                    text = s.projectsHeader,
+                    color = ObsidianPalette.TextPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            PrimaryActionBtn(text = "+ ${s.newProject}", onClick = onOpenCreateModal)
         }
 
-        Text(s.weeklyScheduleSubtitle, color = ObsidianPalette.TextSecondary, fontSize = 12.sp)
-
-        // Mon-Sun interactive steppers
-        MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 16.dp) {
-            dayKeys.forEachIndexed { idx, key ->
-                val hrs = cal.weeklyHours[key] ?: 0.0
-                val dayLabel = s.daysShort.getOrElse(idx) { key.uppercase() }
+        // Active Goal Cards
+        controller.tracks.forEach { tr ->
+            val sel = tr.id == controller.selectedTrack?.id
+            MinimalCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        controller.selectTrack(tr.id)
+                        controller.currentSection = NavSection.PLAN
+                    },
+                padding = 18.dp,
+                borderColor = if (sel) ObsidianPalette.AccentViolet else ObsidianPalette.BorderSubtle,
+            ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = dayLabel,
-                        color = ObsidianPalette.TextPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.width(42.dp),
+                    PillBadge(text = s.unitLabel(tr.planningUnit).uppercase())
+                    PillBadge(
+                        text = if (tr.dueDate.isNotBlank()) "✓ ${tr.dueDate}" else "${tr.myProgress}%",
+                        textColor = ObsidianPalette.Emerald,
+                        bgColor = ObsidianPalette.EmeraldSoft,
                     )
-                    LinearProgressIndicator(
-                        progress = { (hrs / 8.0).toFloat().coerceIn(0f, 1f) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 12.dp)
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp)),
-                        color = ObsidianPalette.AccentViolet,
-                        trackColor = ObsidianPalette.BgElevated,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GhostActionBtn(
-                            text = "−",
-                            onClick = {
-                                val next = (hrs - 0.5).coerceAtLeast(0.0)
-                                val m = cal.weeklyHours.toMutableMap().apply { put(key, next) }
-                                controller.saveCalendarSettings(cal.copy(weeklyHours = m))
-                            },
-                        )
-                        Text(
-                            text = "${fmtNum(hrs)}h",
-                            color = ObsidianPalette.AccentLavender,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.width(36.dp),
-                        )
-                        GhostActionBtn(
-                            text = "+",
-                            onClick = {
-                                val next = (hrs + 0.5).coerceAtMost(14.0)
-                                val m = cal.weeklyHours.toMutableMap().apply { put(key, next) }
-                                controller.saveCalendarSettings(cal.copy(weeklyHours = m))
-                            },
-                        )
-                    }
                 }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = tr.title,
+                    color = ObsidianPalette.TextPrimary,
+                    fontSize = 16.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                if (tr.description.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = tr.description,
+                        color = ObsidianPalette.TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    progress = { (tr.myProgress / 100f).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(999.dp)),
+                    color = ObsidianPalette.AccentViolet,
+                    trackColor = ObsidianPalette.BgElevated,
+                )
             }
         }
 
-        // WIP Limit & Safety Buffer Controls
-        MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 16.dp) {
+        // Interactive 7-Day Free Time Bar Editor Card (matches Figma 7:105)
+        MinimalCard(modifier = Modifier.fillMaxWidth(), padding = 18.dp) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(s.wipLimitLabel, color = ObsidianPalette.TextPrimary, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf(1, 2, 3, 4).forEach { w ->
-                        val sel = cal.wipLimit == w
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (sel) ObsidianPalette.AccentViolet else ObsidianPalette.BgElevated)
-                                .clickable { controller.saveCalendarSettings(cal.copy(wipLimit = w)) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                        ) {
-                            Text("$w", color = Color.White, fontSize = 12.sp)
-                        }
-                    }
-                }
+                Text(s.capacityHeader, color = ObsidianPalette.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                PillBadge(text = "${fmtNum(totalWeekly)}h / wk")
             }
-
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(4.dp))
+            Text(s.weeklyScheduleSubtitle, color = ObsidianPalette.TextSecondary, fontSize = 12.sp)
+            Spacer(Modifier.height(14.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(s.safetyBufferLabel, color = ObsidianPalette.TextPrimary, fontSize = 13.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    listOf(0, 10, 15, 25).forEach { buf ->
-                        val sel = cal.safetyBufferPct == buf
+                dayKeys.forEachIndexed { idx, key ->
+                    val hrs = cal.weeklyHours[key] ?: 0.0
+                    val dayLabel = s.daysShort.getOrElse(idx) { key.uppercase() }
+                    val barFraction = (hrs / 5.0).toFloat().coerceIn(0.12f, 1f)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ObsidianPalette.BgSidebar)
+                            .clickable {
+                                val next = if (hrs >= 3.5) 0.0 else hrs + 0.5
+                                val m = cal.weeklyHours.toMutableMap().apply { put(key, next) }
+                                controller.saveCalendarSettings(cal.copy(weeklyHours = m))
+                            }
+                            .padding(vertical = 10.dp, horizontal = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (sel) ObsidianPalette.AccentViolet else ObsidianPalette.BgElevated)
-                                .clickable { controller.saveCalendarSettings(cal.copy(safetyBufferPct = buf)) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                .height(64.dp)
+                                .fillMaxWidth(),
+                            contentAlignment = Alignment.BottomCenter,
                         ) {
-                            Text("$buf%", color = Color.White, fontSize = 12.sp)
+                            Box(
+                                modifier = Modifier
+                                    .width(22.dp)
+                                    .height((64f * barFraction).dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(if (hrs > 0.0) ObsidianPalette.AccentViolet else ObsidianPalette.BorderStrong),
+                            )
                         }
+                        Text(
+                            text = if (hrs > 0.0) "${fmtNum(hrs)}h" else s.dayOffWord,
+                            color = if (hrs > 0.0) ObsidianPalette.AccentLavender else ObsidianPalette.TextMuted,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = dayLabel,
+                            color = ObsidianPalette.TextPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
@@ -1523,7 +2348,7 @@ private fun CapacityScreen(controller: WorkspaceController) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (controller.isLocalMode) s.offlineLocalMode else s.cloudConnected,
                         color = ObsidianPalette.TextPrimary,
@@ -1531,7 +2356,7 @@ private fun CapacityScreen(controller: WorkspaceController) {
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "${currentPlatformLabel()} · v1.0.0 · ${controller.serverUrl}",
+                        text = "${currentPlatformLabel()} · v2.0.0 · ${controller.serverUrl}",
                         color = ObsidianPalette.TextMuted,
                         fontSize = 11.sp,
                     )

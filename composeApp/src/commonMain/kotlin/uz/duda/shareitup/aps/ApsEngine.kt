@@ -9,6 +9,7 @@ import kotlinx.datetime.daysUntil
 import kotlinx.datetime.plus
 import kotlinx.datetime.todayIn
 import uz.duda.shareitup.model.CalendarSettings
+import uz.duda.shareitup.model.DaySlice
 import uz.duda.shareitup.model.FocusItem
 import uz.duda.shareitup.model.PlanTemplate
 import uz.duda.shareitup.model.PlanTemplateChapter
@@ -33,6 +34,37 @@ object ApsEngine {
     }
 
     fun round1(value: Double): Double = round(value * 10.0) / 10.0
+
+    fun formatDurationHuman(hours: Double, localeCode: String = "en"): String {
+        val totalMins = max(0, (hours * 60.0).roundToInt())
+        val lang = localeCode.lowercase()
+        if (totalMins <= 0) {
+            return when (lang) {
+                "ru" -> "0 мин"
+                "ko" -> "0분"
+                else -> "0m"
+            }
+        }
+        val h = totalMins / 60
+        val m = totalMins % 60
+        return when {
+            h == 0 -> when (lang) {
+                "ru" -> "$m мин"
+                "ko" -> "${m}분"
+                else -> "${m}m"
+            }
+            m == 0 -> when (lang) {
+                "ru" -> "$h ч"
+                "ko" -> "${h}시간"
+                else -> "${h}h"
+            }
+            else -> when (lang) {
+                "ru" -> "$h ч $m мин"
+                "ko" -> "${h}시간 ${m}분"
+                else -> "${h}h ${m}m"
+            }
+        }
+    }
 
     /**
      * Parses raw pasted table-of-contents / syllabus lines into structured chapters.
@@ -196,6 +228,21 @@ object ApsEngine {
         )
         val todayAvail = round1(availableHoursOn(today))
 
+        // Cumulative book page / unit offsets in natural input chapter order
+        val unitSizes = mutableMapOf<String, Double>()
+        val bookStartById = mutableMapOf<String, Double>()
+        val bookEndById = mutableMapOf<String, Double>()
+        val chapterIdxById = mutableMapOf<String, Int>()
+        var cumCursor = 0.0
+        items.forEachIndexed { idx, it ->
+            val u = if (it.unitSize > 0.0) it.unitSize else max(0.5, it.normHours)
+            unitSizes[it.id] = u
+            chapterIdxById[it.id] = idx + 1
+            bookStartById[it.id] = if (u >= 1.0) round1(cumCursor + 1.0) else round1(cumCursor)
+            cumCursor += u
+            bookEndById[it.id] = round1(cumCursor)
+        }
+
         // Topological sort respecting dependsOn + priority
         val ordered = topologicalOrder(items)
 
@@ -205,7 +252,7 @@ object ApsEngine {
 
         val effectiveRemById = mutableMapOf<String, Double>()
         for (it in ordered) {
-            val u = if (it.unitSize > 0.0) it.unitSize else it.normHours
+            val u = unitSizes[it.id] ?: if (it.unitSize > 0.0) it.unitSize else it.normHours
             totalUnits += u
             completedUnits += u * (it.myPercent.coerceIn(0, 100) / 100.0)
             val rawRem = max(0.0, it.normHours * (1.0 - it.myPercent.coerceIn(0, 100) / 100.0))
@@ -215,9 +262,11 @@ object ApsEngine {
         }
         totalRemainingEffHours = round1(totalRemainingEffHours)
 
-        // Forward pass simulation across calendar days
+        // Forward pass simulation across calendar days + daily slice tracking
         val startDayById = mutableMapOf<String, Int>()
         val endDayById = mutableMapOf<String, Int>()
+        val slicesById = mutableMapOf<String, MutableList<DaySlice>>()
+        val spentHrsById = mutableMapOf<String, Double>()
         val remWork = effectiveRemById.toMutableMap()
         val doneSet = ordered.filter { (remWork[it.id] ?: 0.0) <= 0.001 }.map { it.id }.toMutableSet()
         for (doneId in doneSet) {
@@ -249,6 +298,7 @@ object ApsEngine {
                         val slotsLeft = (ready.size - idx).coerceAtLeast(1)
                         val fairShare = remainingDayCap / slotsLeft
                         val need = remWork[item.id] ?: 0.0
+                        val totalItemEff = max(0.1, effectiveRemById[item.id] ?: need)
                         val spend = min(need, max(fairShare, min(need, remainingDayCap)))
                         if (spend > 0.001) {
                             if (item.id !in startDayById) {
@@ -257,6 +307,30 @@ object ApsEngine {
                             if (dayIdx == 0) {
                                 todaysAllocHours[item.id] = (todaysAllocHours[item.id] ?: 0.0) + spend
                             }
+                            val us = unitSizes[item.id] ?: max(1.0, item.unitSize)
+                            val bEnd = bookEndById[item.id] ?: us
+                            val bStart = bookStartById[item.id] ?: 1.0
+                            val bOffset = bEnd - us
+                            val doneU = us * (item.myPercent.coerceIn(0, 100) / 100.0)
+                            val remU = max(0.0, us - doneU)
+                            val prevSpent = spentHrsById[item.id] ?: 0.0
+                            val nextSpent = prevSpent + spend
+                            spentHrsById[item.id] = nextSpent
+
+                            val prevSliceU = remU * (prevSpent / totalItemEff)
+                            val nextSliceU = remU * (nextSpent / totalItemEff)
+                            val sliceFrom = min(bEnd, max(bStart, kotlin.math.floor(bOffset + doneU + prevSliceU) + 1.0))
+                            val sliceTo = min(bEnd, max(sliceFrom, round(bOffset + doneU + nextSliceU)))
+                            slicesById.getOrPut(item.id) { mutableListOf() }.add(
+                                DaySlice(
+                                    date = currentDate.toString(),
+                                    dayIndex = dayIdx,
+                                    hours = round1(spend),
+                                    fromUnit = round1(sliceFrom),
+                                    toUnit = round1(sliceTo),
+                                )
+                            )
+
                             val left = need - spend
                             remWork[item.id] = left
                             remainingDayCap -= spend
@@ -337,7 +411,11 @@ object ApsEngine {
                 itemId = it.id,
                 title = it.title,
                 groupName = it.groupName,
+                chapterIndex = chapterIdxById[it.id] ?: 1,
+                totalChapters = items.size,
                 unitSize = it.unitSize,
+                bookStartUnit = bookStartById[it.id] ?: 1.0,
+                bookEndUnit = bookEndById[it.id] ?: it.unitSize,
                 normHours = it.normHours,
                 priority = it.priority,
                 remainingHours = effectiveRemById[it.id] ?: 0.0,
@@ -350,6 +428,7 @@ object ApsEngine {
                 isCritical = isCrit,
                 startDayIndex = sIdx,
                 endDayIndex = eIdx,
+                daySlices = slicesById[it.id].orEmpty(),
             )
         }
 
@@ -369,18 +448,28 @@ object ApsEngine {
             val totalEffForItem = max(0.2, (it.normHours / paceFactor) * bufferMultiplier)
             val pctGain = ((hrsToday / totalEffForItem) * 100.0).roundToInt().coerceAtLeast(5)
             val targetPct = (it.myPercent + pctGain).coerceAtMost(100)
-            val effectiveUnitSize = if (it.unitSize > 0.0) it.unitSize else it.normHours
+            val effectiveUnitSize = unitSizes[it.id] ?: if (it.unitSize > 0.0) it.unitSize else it.normHours
             val fromU = round1(effectiveUnitSize * (it.myPercent / 100.0))
             val targetU = round1(effectiveUnitSize * (targetPct / 100.0))
+            val bEnd = bookEndById[it.id] ?: effectiveUnitSize
+            val bStart = bookStartById[it.id] ?: 1.0
+            val bOffset = bEnd - effectiveUnitSize
+            val bookFrom = min(bEnd, max(bStart, kotlin.math.floor(bOffset + fromU) + 1.0))
+            val bookTarget = min(bEnd, max(bookFrom, round(bOffset + targetU)))
             val crit = (slackDays[it.id] ?: 0.0) <= 1.0
             FocusItem(
                 itemId = it.id,
                 title = it.title,
                 groupName = it.groupName,
+                chapterIndex = chapterIdxById[it.id] ?: 1,
+                totalChapters = items.size,
                 fromPercent = it.myPercent,
                 targetPercent = targetPct,
                 fromUnit = fromU,
                 targetUnit = targetU,
+                bookFromUnit = round1(bookFrom),
+                bookTargetUnit = round1(bookTarget),
+                bookEndUnit = round1(bEnd),
                 unitSize = effectiveUnitSize,
                 unitName = planningUnit,
                 hoursToday = round1(hrsToday),

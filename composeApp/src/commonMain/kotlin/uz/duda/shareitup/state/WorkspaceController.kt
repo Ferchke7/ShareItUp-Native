@@ -37,6 +37,7 @@ import kotlin.random.Random
 enum class NavSection {
     TODAY,
     PLAN,
+    GOALS,
     NOTES,
     CAPACITY,
 }
@@ -44,6 +45,7 @@ enum class NavSection {
 class WorkspaceController(private val scope: CoroutineScope) {
     companion object {
         private const val KEY_LOCALE = "locale"
+        private const val KEY_THEME = "theme_mode" // "dark" | "light"
         private const val KEY_SERVER_URL = "server_url"
         private const val KEY_SESSION_TOKEN = "session_token"
         private const val KEY_WORKSPACE_MODE = "workspace_mode" // "cloud" | "local" | ""
@@ -51,6 +53,9 @@ class WorkspaceController(private val scope: CoroutineScope) {
     }
 
     var locale by mutableStateOf(AppLocale.fromCode(PlatformStore.getString(KEY_LOCALE) ?: "ko"))
+        private set
+
+    var isDarkTheme by mutableStateOf((PlatformStore.getString(KEY_THEME) ?: "dark") != "light")
         private set
 
     val strings: AppStrings
@@ -101,11 +106,13 @@ class WorkspaceController(private val scope: CoroutineScope) {
     var notes by mutableStateOf<List<Note>>(emptyList())
         private set
 
-    // Built-in Focus Timer (25 min default)
+    // Built-in Focus Timer (25 min default) + Active Note / Chapter Focus Companion
     var timerSecondsLeft by mutableStateOf(25 * 60)
         private set
     var isTimerRunning by mutableStateOf(false)
         private set
+    var focusedNoteId by mutableStateOf<String?>(null)
+    var focusedItemId by mutableStateOf<String?>(null)
     private var timerJob: Job? = null
 
     private var localItemsMap = mutableMapOf<String, List<TrackItem>>()
@@ -123,6 +130,11 @@ class WorkspaceController(private val scope: CoroutineScope) {
     fun setAppLocale(newLocale: AppLocale) {
         locale = newLocale
         PlatformStore.putString(KEY_LOCALE, newLocale.code)
+    }
+
+    fun toggleTheme() {
+        isDarkTheme = !isDarkTheme
+        PlatformStore.putString(KEY_THEME, if (isDarkTheme) "dark" else "light")
     }
 
     fun updateServerUrl(newUrl: String) {
@@ -576,6 +588,75 @@ class WorkspaceController(private val scope: CoroutineScope) {
                 }
                 saveCalendarSettings(calendar.copy(weeklyHours = updatedMap))
             }
+
+            "defer_flexible" -> {
+                if (isLocalMode) {
+                    val items = localItemsMap[tr.id].orEmpty()
+                    val tail = items.lastOrNull { it.myPercent < 100 }
+                    if (tail != null) {
+                        localItemsMap[tr.id] = items.map {
+                            if (it.id == tail.id) it.copy(priority = 3) else it
+                        }
+                        recomputeLocalSchedule()
+                        persistLocalWorkspace()
+                    }
+                }
+            }
+        }
+    }
+
+    fun openChapterFocusNote(item: TrackItem, startTimer: Boolean = false) {
+        val tr = selectedTrack ?: return
+        focusedItemId = item.id
+        val existing = notes.find {
+            (it.itemId.isNotBlank() && it.itemId == item.id) ||
+                (it.trackId == tr.id && it.title.equals(item.title, ignoreCase = true))
+        }
+        if (existing != null) {
+            focusedNoteId = existing.id
+        } else {
+            val seedMd = "## ${item.title}\n\n- [ ] Key takeaways & notes\n- [ ] Questions for review\n"
+            if (isLocalMode) {
+                val today = Clock.System.todayIn(TimeZone.currentSystemDefault()).toString()
+                val created = Note(
+                    id = "note-${Random.nextInt(100000, 999999)}",
+                    teamId = "local",
+                    authorName = "Local",
+                    trackId = tr.id,
+                    itemId = item.id,
+                    title = item.title,
+                    markdown = seedMd,
+                    updatedAt = today,
+                )
+                notes = listOf(created) + notes
+                focusedNoteId = created.id
+                persistLocalWorkspace()
+            } else {
+                saveNote(null, item.title, seedMd)
+            }
+        }
+        if (startTimer && !isTimerRunning) {
+            toggleTimer()
+        }
+        currentSection = NavSection.NOTES
+    }
+
+    fun appendQuickThought(thought: String) {
+        val clean = thought.trim()
+        if (clean.isBlank()) return
+        val tr = selectedTrack
+        val focusItem = currentSchedule?.todaysFocus?.firstOrNull()
+        val targetNote = notes.find {
+            (focusItem != null && (it.itemId == focusItem.itemId || it.title.equals(focusItem.title, ignoreCase = true))) ||
+                (tr != null && it.trackId == tr.id)
+        } ?: notes.firstOrNull()
+
+        if (targetNote != null) {
+            val nextBody = if (targetNote.markdown.isBlank()) "- $clean" else "${targetNote.markdown.trimEnd()}\n- $clean"
+            saveNote(targetNote.id, targetNote.title, nextBody)
+        } else {
+            val noteTitle = focusItem?.title ?: tr?.title ?: "Quick Focus Note"
+            saveNote(null, noteTitle, "## $noteTitle\n\n- $clean\n")
         }
     }
 
@@ -677,6 +758,10 @@ class WorkspaceController(private val scope: CoroutineScope) {
                 }
             }
         }
+    }
+
+    fun addTimerMinutes(extraMinutes: Int = 5) {
+        timerSecondsLeft = (timerSecondsLeft + extraMinutes * 60).coerceIn(60, 180 * 60)
     }
 
     fun resetTimer(minutes: Int = 25) {

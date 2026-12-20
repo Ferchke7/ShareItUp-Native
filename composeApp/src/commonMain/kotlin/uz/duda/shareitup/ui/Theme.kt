@@ -19,7 +19,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,45 +36,91 @@ import uz.duda.shareitup.i18n.AppLocale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * Reactive theme mode holder so all Compose components reading [ObsidianPalette]
+ * switch instantaneously between Obsidian Dark and Paper Light without stale colors.
+ */
+object ThemeModeState {
+    var isDark by mutableStateOf(true)
+}
+
 object ObsidianPalette {
-    val BgCanvas = Color(0xFF09090D)
-    val BgSidebar = Color(0xFF0E0E14)
-    val BgCard = Color(0xFF13131C)
-    val BgElevated = Color(0xFF1A1A26)
-    val BorderSubtle = Color(0xFF232332)
-    val BorderFocus = Color(0xFF5B34B8)
-    val AccentViolet = Color(0xFF7C3AED)
-    val AccentLavender = Color(0xFFA78BFA)
-    val AccentSoftBg = Color(0xFF1E1638)
-    val TextPrimary = Color(0xFFF3F3F7)
-    val TextSecondary = Color(0xFFA1A1B5)
-    val TextMuted = Color(0xFF6B6B80)
-    val Emerald = Color(0xFF10B981)
-    val EmeraldSoft = Color(0xFF0E2923)
-    val Amber = Color(0xFFF59E0B)
-    val AmberSoft = Color(0xFF2B200E)
-    val Danger = Color(0xFFEF4444)
-    val DangerSoft = Color(0xFF2C1216)
+    val BgCanvas: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF101016) else Color(0xFFFBFBFD)
+    val BgSidebar: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF0C0C11) else Color(0xFFF3F3F8)
+    val BgCard: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF16161F) else Color(0xFFFFFFFF)
+    val BgElevated: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF1F1F2B) else Color(0xFFF0F0F6)
+    val BorderSubtle: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF242433) else Color(0xFFE6E6F0)
+    val BorderStrong: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF323246) else Color(0xFFD2D2E2)
+    val BorderFocus: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF7C3AED) else Color(0xFF6D28D9)
+    val AccentViolet: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF7C3AED) else Color(0xFF6D28D9)
+    val AccentLavender: Color
+        get() = if (ThemeModeState.isDark) Color(0xFFC4B5FD) else Color(0xFF6D28D9)
+    val AccentSoftBg: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF22193D) else Color(0xFFF2ECFF)
+    val TextPrimary: Color
+        get() = if (ThemeModeState.isDark) Color(0xFFF3F3FA) else Color(0xFF14141F)
+    val TextSecondary: Color
+        get() = if (ThemeModeState.isDark) Color(0xFFA6A6BC) else Color(0xFF5A5A72)
+    val TextMuted: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF6E6E86) else Color(0xFF8C8CA3)
+    val Emerald: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF34D399) else Color(0xFF059669)
+    val EmeraldSoft: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF102A22) else Color(0xFFE7F8F1)
+    val Amber: Color
+        get() = if (ThemeModeState.isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+    val AmberSoft: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF2B200E) else Color(0xFFFEF4E1)
+    val Danger: Color
+        get() = if (ThemeModeState.isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val DangerSoft: Color
+        get() = if (ThemeModeState.isDark) Color(0xFF2C1216) else Color(0xFFFEE2E2)
 }
 
 private val ShareItUpDarkColorScheme = darkColorScheme(
-    primary = ObsidianPalette.AccentViolet,
+    primary = Color(0xFF7C3AED),
     onPrimary = Color.White,
-    secondary = ObsidianPalette.AccentLavender,
-    background = ObsidianPalette.BgCanvas,
-    surface = ObsidianPalette.BgCard,
-    surfaceVariant = ObsidianPalette.BgElevated,
-    onBackground = ObsidianPalette.TextPrimary,
-    onSurface = ObsidianPalette.TextPrimary,
-    onSurfaceVariant = ObsidianPalette.TextSecondary,
-    outline = ObsidianPalette.BorderSubtle,
-    error = ObsidianPalette.Danger,
+    secondary = Color(0xFFC4B5FD),
+    background = Color(0xFF101016),
+    surface = Color(0xFF16161F),
+    surfaceVariant = Color(0xFF1F1F2B),
+    onBackground = Color(0xFFF3F3FA),
+    onSurface = Color(0xFFF3F3FA),
+    onSurfaceVariant = Color(0xFFA6A6BC),
+    outline = Color(0xFF242433),
+    error = Color(0xFFF87171),
+)
+
+private val ShareItUpLightColorScheme = lightColorScheme(
+    primary = Color(0xFF6D28D9),
+    onPrimary = Color.White,
+    secondary = Color(0xFF6D28D9),
+    background = Color(0xFFFBFBFD),
+    surface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFFF0F0F6),
+    onBackground = Color(0xFF14141F),
+    onSurface = Color(0xFF14141F),
+    onSurfaceVariant = Color(0xFF5A5A72),
+    outline = Color(0xFFE6E6F0),
+    error = Color(0xFFDC2626),
 )
 
 @Composable
-fun ShareItUpTheme(content: @Composable () -> Unit) {
+fun ShareItUpTheme(
+    isDark: Boolean = ThemeModeState.isDark,
+    content: @Composable () -> Unit,
+) {
+    ThemeModeState.isDark = isDark
     MaterialTheme(
-        colorScheme = ShareItUpDarkColorScheme,
+        colorScheme = if (isDark) ShareItUpDarkColorScheme else ShareItUpLightColorScheme,
         content = content,
     )
 }
@@ -105,7 +155,7 @@ fun MinimalCard(
     Surface(
         modifier = modifier,
         color = backgroundColor,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, borderColor),
     ) {
         Column(modifier = Modifier.padding(padding), content = content)
@@ -121,9 +171,9 @@ fun PillBadge(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(999.dp))
             .background(bgColor)
-            .padding(horizontal = 8.dp, vertical = 3.dp),
+            .padding(horizontal = 9.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -147,8 +197,8 @@ fun PrimaryActionBtn(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
-        shape = RoundedCornerShape(9.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
+        shape = RoundedCornerShape(10.dp),
+        contentPadding = PaddingValues(horizontal = 15.dp, vertical = 10.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = ObsidianPalette.AccentViolet,
             contentColor = Color.White,
@@ -171,9 +221,9 @@ fun GhostActionBtn(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier,
-        shape = RoundedCornerShape(9.dp),
-        border = BorderStroke(1.dp, ObsidianPalette.BorderSubtle),
-        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, ObsidianPalette.BorderStrong),
+        contentPadding = PaddingValues(horizontal = 13.dp, vertical = 9.dp),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = ObsidianPalette.TextPrimary,
             disabledContentColor = ObsidianPalette.TextMuted,
@@ -191,9 +241,9 @@ fun LanguageSelectorPill(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(RoundedCornerShape(999.dp))
             .background(ObsidianPalette.BgElevated)
-            .border(1.dp, ObsidianPalette.BorderSubtle, RoundedCornerShape(8.dp))
+            .border(1.dp, ObsidianPalette.BorderSubtle, RoundedCornerShape(999.dp))
             .padding(2.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -202,10 +252,10 @@ fun LanguageSelectorPill(
             val selected = loc == current
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(999.dp))
                     .background(if (selected) ObsidianPalette.AccentViolet else Color.Transparent)
                     .clickable { onSelect(loc) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
                 Text(
                     text = loc.label,

@@ -120,11 +120,24 @@ data class QuickFix(
 )
 
 @Serializable
+data class DaySlice(
+    val date: String = "",
+    @SerialName("day_index") val dayIndex: Int = 0,
+    val hours: Double = 0.0,
+    @SerialName("from_unit") val fromUnit: Double = 0.0,
+    @SerialName("to_unit") val toUnit: Double = 0.0,
+)
+
+@Serializable
 data class ScheduledItem(
     @SerialName("item_id") val itemId: String = "",
     val title: String = "",
     @SerialName("group_name") val groupName: String = "",
+    @SerialName("chapter_index") val chapterIndex: Int = 0,
+    @SerialName("total_chapters") val totalChapters: Int = 0,
     @SerialName("unit_size") val unitSize: Double = 0.0,
+    @SerialName("book_start_unit") val bookStartUnit: Double = 0.0,
+    @SerialName("book_end_unit") val bookEndUnit: Double = 0.0,
     @SerialName("norm_hours") val normHours: Double = 0.0,
     val priority: Int = 2,
     @SerialName("remaining_hours") val remainingHours: Double = 0.0,
@@ -137,6 +150,7 @@ data class ScheduledItem(
     @SerialName("is_critical") val isCritical: Boolean = false,
     @SerialName("start_day_index") val startDayIndex: Int = 0,
     @SerialName("end_day_index") val endDayIndex: Int = 0,
+    @SerialName("day_slices") val daySlices: List<DaySlice> = emptyList(),
 )
 
 @Serializable
@@ -144,10 +158,15 @@ data class FocusItem(
     @SerialName("item_id") val itemId: String = "",
     val title: String = "",
     @SerialName("group_name") val groupName: String = "",
+    @SerialName("chapter_index") val chapterIndex: Int = 0,
+    @SerialName("total_chapters") val totalChapters: Int = 0,
     @SerialName("from_percent") val fromPercent: Int = 0,
     @SerialName("target_percent") val targetPercent: Int = 100,
     @SerialName("from_unit") val fromUnit: Double = 0.0,
     @SerialName("target_unit") val targetUnit: Double = 0.0,
+    @SerialName("book_from_unit") val bookFromUnit: Double = 0.0,
+    @SerialName("book_target_unit") val bookTargetUnit: Double = 0.0,
+    @SerialName("book_end_unit") val bookEndUnit: Double = 0.0,
     @SerialName("unit_size") val unitSize: Double = 0.0,
     @SerialName("unit_name") val unitName: String = "",
     @SerialName("hours_today") val hoursToday: Double = 0.0,
@@ -214,6 +233,7 @@ data class Note(
     @SerialName("author_name") val authorName: String = "",
     val collection: String = "notes",
     @SerialName("track_id") val trackId: String = "",
+    @SerialName("item_id") val itemId: String = "",
     val title: String = "",
     val markdown: String = "",
     val visibility: String = "team",

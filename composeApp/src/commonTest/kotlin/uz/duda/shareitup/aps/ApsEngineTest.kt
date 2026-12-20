@@ -89,7 +89,20 @@ class ApsEngineTest {
         val firstFocus = sched.todaysFocus.first()
         assertEquals("c1", firstFocus.itemId)
         assertEquals(30.0, firstFocus.targetUnit)
+        assertEquals(1.0, firstFocus.bookFromUnit)
+        assertEquals(30.0, firstFocus.bookTargetUnit)
         assertEquals(100, firstFocus.targetPercent)
+        assertTrue(sched.items.first().daySlices.isNotEmpty())
+        assertEquals(31.0, sched.items[1].bookStartUnit)
+        assertEquals(90.0, sched.items[1].bookEndUnit)
+    }
+
+    @Test
+    fun formatDurationHumanFormatsMinutesAndHoursAcrossLocales() {
+        assertEquals("45m", ApsEngine.formatDurationHuman(0.75, "en"))
+        assertEquals("1 ч 15 мин", ApsEngine.formatDurationHuman(1.25, "ru"))
+        assertEquals("2시간", ApsEngine.formatDurationHuman(2.0, "ko"))
+        assertEquals("0 мин", ApsEngine.formatDurationHuman(0.0, "ru"))
     }
 
     @Test

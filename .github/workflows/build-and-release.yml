@@ -9,9 +9,9 @@ on:
   workflow_dispatch:
     inputs:
       release_version:
-        description: 'Release version tag (e.g. v1.0.0)'
+        description: 'Release version tag (e.g. v2.0.0)'
         required: false
-        default: 'v1.0.0'
+        default: 'v2.0.0'
 
 permissions:
   contents: write
@@ -51,7 +51,7 @@ jobs:
             if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
               VERSION="${{ github.ref_name }}"
             else
-              VERSION="v1.0.0"
+              VERSION="v2.0.0"
             fi
           fi
           APK_FILE=$(find composeApp/build/outputs/apk/debug -name "*.apk" | head -n 1)
@@ -96,7 +96,7 @@ jobs:
             if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
               VERSION="${{ github.ref_name }}"
             else
-              VERSION="v1.0.0"
+              VERSION="v2.0.0"
             fi
           fi
           DMG_FILE=$(find composeApp/build/compose/binaries/main/dmg -name "*.dmg" | head -n 1)
@@ -149,7 +149,7 @@ jobs:
             if ("${{ github.ref }}".StartsWith("refs/tags/v")) {
               $version = "${{ github.ref_name }}"
             } else {
-              $version = "v1.0.0"
+              $version = "v2.0.0"
             }
           }
           $msi = Get-ChildItem -Path composeApp/build/compose/binaries/main/msi -Filter *.msi -Recurse | Select-Object -First 1
@@ -181,7 +181,7 @@ jobs:
             if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
               VERSION="${{ github.ref_name }}"
             else
-              VERSION="v1.0.0"
+              VERSION="v2.0.0"
             fi
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
